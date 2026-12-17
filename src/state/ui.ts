@@ -2,7 +2,7 @@
 // open, find state, the terminal refs by pane, and focus bookkeeping.
 
 import { computed, platform, signal } from "nsh";
-import type { WindowRef } from "nsh/desktop";
+import { focusedWindow, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { track } from "./analytics";
 
@@ -92,6 +92,18 @@ export const mainWindow = signal<WindowRef | null>(null);
  * than gathered from its focus events: one that opens in the background
  * never had the focus to lose. */
 export const windowFocused = computed(() => mainWindow()?.state()?.focused ?? true);
+
+/** The pane whose terminal has the keyboard focus in the main window, or
+ * `null` while a text field there (the palette's, the find bar's) has it. */
+export const terminalFocused = signal<number | null>(null);
+
+/** Whether keys typed now reach a terminal: the main window is in front and
+ * one of its terminals has the focus. Otherwise the edit keys (copy, paste,
+ * select all) belong to the focused text field, in Settings or the palette. */
+export const terminalHasKeyboard = computed(() => {
+  const front = focusedWindow();
+  return terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+});
 
 /** Whether the main window is maximized (its Maximize button restores). */
 export const windowMaximized = computed(() => mainWindow()?.state()?.mode === "maximized");

@@ -9,9 +9,9 @@ import { Application, Window, type WindowRef } from "nsh/desktop";
 import { currentSession, currentSessionId, modelReceived, reconcileSession, sessions, startRex, status, tabOfPane } from "./src/nex/client";
 import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
-import { commands, keyId, keysOf, pluginCommands, pluginOnlyBinds, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
+import { commands, editsField, keyId, keysOf, pluginCommands, pluginOnlyBinds, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
 import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
-import { recordingShortcut } from "./src/state/ui";
+import { recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
 import { startUpdates } from "./src/state/updates";
 import { startAnalytics } from "./src/state/analytics";
@@ -89,6 +89,7 @@ function bindShortcuts() {
     untracked(() => {
       const table: Record<string, (e: { keystroke: string }) => void> = {};
       const taken = new Set<string>();
+      const edits = new Set<string>();
       for (const c of [...commands, ...fromPlugins]) {
         for (const k of keysOf(c)) {
           // The first command bound to a key performs it (Super+W and Cmd+W
@@ -96,9 +97,10 @@ function bindShortcuts() {
           if (table[k] || taken.has(keyId(k))) continue;
           taken.add(keyId(k));
           table[k] = () => {
-            if (c.enabled && !c.enabled()) return;
+            if (editsField(c) || (c.enabled && !c.enabled())) return;
             c.run();
           };
+          if (c.editRole) edits.add(k);
         }
       }
       for (const b of loose) {
@@ -106,13 +108,20 @@ function bindShortcuts() {
         taken.add(keyId(b.key));
         table[b.key] = () => runPluginAction(b.action);
       }
-      for (const [k, run] of Object.entries(table)) {
+      const bind = (k: string) => {
         try {
-          cleanup(keymap.bind(k, run, { when: "always", overFocused: true }));
+          cleanup(keymap.bind(k, table[k], { when: "always", overFocused: true }));
         } catch {
           // A keystroke the platform keeps for itself is left unbound.
         }
-      }
+      };
+      for (const k of Object.keys(table)) if (!edits.has(k)) bind(k);
+      // Copy, paste and select all are the terminal's only while one has the
+      // keyboard. Otherwise they stay unbound, so the Edit menu's roles pass
+      // them to the focused text field (in Settings, the palette).
+      effect(() => {
+        if (terminalHasKeyboard()) untracked(() => edits.forEach(bind));
+      });
       // Windows' shell takes most Win+key combinations before the window
       // sees them: the app takes its Super shortcuts (Omarchy's) with a
       // keyboard hook while one of its windows is in front. Win+Space stays

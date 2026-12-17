@@ -9,7 +9,7 @@ import { Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { closeOverlay, diagnosticsOpen, find, hoveredPane, openPalette, overlay, settingsOpen, settingsPage, terminalRef } from "./ui";
+import { closeOverlay, diagnosticsOpen, find, hoveredPane, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -34,6 +34,9 @@ export interface Command {
   /** Extra words the palette matches. */
   keywords?: string;
   enabled?: () => boolean;
+  /** The edit role its key and menu item perform instead while no terminal
+   * has the keyboard, so the focused text field gets them. */
+  editRole?: "copy" | "paste" | "selectAll";
   run: () => void;
 }
 
@@ -165,9 +168,9 @@ export const commands: Command[] = [
   { id: "pane.viewActivity", title: "View Activity...", group: "Pane", palette: true, run: () => overlay.set({ kind: "activity" }) },
   { id: "pane.copyId", title: "Copy Pane ID", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) },
   { id: "pane.rename", title: "Rename Pane", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) },
-  { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasPane, run: () => copySelection() },
-  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], palette: true, enabled: hasPane, run: () => pasteClipboard() },
-  { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.selectAll() },
+  { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasPane, editRole: "copy", run: () => copySelection() },
+  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], palette: true, enabled: hasPane, editRole: "paste", run: () => pasteClipboard() },
+  { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasPane, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() },
   { id: "pane.previousPrompt", title: "Jump to Previous Prompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(true) },
   { id: "pane.nextPrompt", title: "Jump to Next Prompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(false) },
   { id: "pane.pageUp", title: "Scroll Page Up", group: "Pane", palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollPage(true) },
@@ -421,6 +424,11 @@ export const OMARCHY: Record<string, string[]> = {
 };
 
 export const commandsById = new Map(commands.map((c) => [c.id, c]));
+
+/** Whether a command's key and menu item belong to the focused text field
+ * rather than the command: an edit command while no terminal has the
+ * keyboard (Cmd+V in a Settings field pastes there, not into the pane). */
+export const editsField = (c: Command) => c.editRole != null && !terminalHasKeyboard();
 
 export function runCommand(id: string) {
   const c = commandsById.get(id);

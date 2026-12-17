@@ -16,7 +16,7 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { dialogsOpen, find, openPalette, overlay, registerTerminal, selectedPanes, settingsOpen, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
+import { dialogsOpen, find, openPalette, overlay, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, Icon, IconButton, shortcutLabel, terminalFamilies, shadow, translucent, WindowControls, AppMark, popTransition, paneGlassEdge, paneGlassGlow, ProgramGlyph } from "../ui";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
@@ -115,6 +115,7 @@ function PaneCard(props: {
   });
   cleanup(() => {
     if (hoveredPane() === props.id) hoveredPane.set(null);
+    if (terminalFocused() === props.id) terminalFocused.set(null);
   });
   const headerShown = () => {
     // The pane holding the window's buttons keeps its header.
@@ -304,6 +305,8 @@ function PaneCard(props: {
           if (overlay()) overlay.set(null);
         }}
         onFocusChange={(e) => {
+          if (e.focused) terminalFocused.set(props.id);
+          else if (terminalFocused() === props.id) terminalFocused.set(null);
           if (e.focused && !focused()) A.focusPane(props.id);
         }}
         onContextMenu={async () => terminalMenu(props.id, !!(await ref?.hasSelection()))}

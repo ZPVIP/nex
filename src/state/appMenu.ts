@@ -7,7 +7,7 @@
 import { effect, openUrl, platform, untracked } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { currentTab } from "../nex/client";
-import { commands, commandsById, keyId, keysOf, runCommand } from "./commands";
+import { commands, commandsById, editsField, keyId, keysOf, runCommand } from "./commands";
 import { mainWindow, overlay, recordingShortcut } from "./ui";
 import { setSetting, settings, type ColorScheme, type InterfaceStyle } from "./settings";
 import { sidebarOpen } from "../workspace/Sidebar";
@@ -48,6 +48,8 @@ export function appMenuItems(): Item[] {
   const cmd = (id: string, extra: { label?: string; checked?: boolean } = {}): MenuItem => {
     const c = commandsById.get(id);
     if (!c) throw new Error(`no command ${id}`);
+    // A text field has the keyboard: Copy, Paste and Select All are its own.
+    if (editsField(c)) return { role: c.editRole, label: extra.label ?? c.title, shortcut: keys.get(id) };
     return {
       label: extra.label ?? c.title,
       shortcut: keys.get(id),

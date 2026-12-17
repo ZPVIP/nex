@@ -17,16 +17,23 @@ async function report(app: Awaited<ReturnType<typeof open>>, step: string): Prom
 
 test("the application menu shows every shortcut once, in each keymap", async () => {
   const app = await open("./AppMenuHarness.tsx", MAC);
-  expect(await report(app, "default")).toBe("default: ok; Hide Sidebar");
+  expect(await report(app, "default")).toBe("default: ok; Hide Sidebar; Paste paste");
   for (const step of ["omarchy", "omarchy-alt"]) {
     await app.press(`id:step-${step}`);
-    expect(await report(app, step)).toBe(`${step}: ok; Hide Sidebar`);
+    expect(await report(app, step)).toBe(`${step}: ok; Hide Sidebar; Paste paste`);
   }
 });
 
 test("the sidebar item says what it will do", async () => {
   const app = await open("./AppMenuHarness.tsx", MAC);
-  expect(await report(app, "default")).toBe("default: ok; Hide Sidebar");
+  expect(await report(app, "default")).toBe("default: ok; Hide Sidebar; Paste paste");
   await app.press("id:step-hide-sidebar");
-  expect(await report(app, "hide-sidebar")).toBe("hide-sidebar: ok; Show Sidebar");
+  expect(await report(app, "hide-sidebar")).toBe("hide-sidebar: ok; Show Sidebar; Paste paste");
+});
+
+test("Paste is the focused text field's until a terminal has the keyboard", async () => {
+  const app = await open("./AppMenuHarness.tsx", MAC);
+  expect(await report(app, "default")).toBe("default: ok; Hide Sidebar; Paste paste");
+  await app.press("id:step-terminal-focused");
+  expect(await report(app, "terminal-focused")).toBe("terminal-focused: ok; Hide Sidebar; Paste command");
 });

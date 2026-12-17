@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copy, Paste and Select All (⌘C / ⌘V / ⌘A and the Edit menu) act on the focused text field in Settings, the Command Palette and the find bar, instead of the terminal behind them.
 - Selected rows in popovers and menus use white text on saturated accents (and Switch/Slider knobs stay white), and the terminal scrollbar can now be hovered, clicked, and dragged to scrub scrollback history.
 - Scrolling a terminal, dragging the edge between panes and moving through the Command Palette are smoother. A scrolled terminal moves the rows it has already drawn and draws only the new ones; panes tell their programs a new size once the drag rests; and an update from the server touches only the views of what changed.
 - Settings ▸ Remote Hosts configures servers with an address, name and icon, and revokes them after a confirmation. The list is kept in settings.

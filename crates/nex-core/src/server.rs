@@ -1340,7 +1340,26 @@ fn allow_many_files() {
 }
 
 /// Starts a server on its own threads.
+/// Windows: Ctrl+C on again for this process, so the shells it starts take
+/// it. A process started in a new process group (or by a parent that turned
+/// it off) ignores Ctrl+C, and its children inherit that: a pane's ConPTY
+/// would then send Ctrl+C to programs that drop it.
+#[cfg(windows)]
+fn allow_ctrl_c() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with FALSE only clears the process's
+    // ignore-Ctrl+C flag.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+}
+
+#[cfg(not(windows))]
+fn allow_ctrl_c() {}
+
 pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
+    allow_ctrl_c();
     #[cfg(unix)]
     allow_many_files();
     if config.rex_listen.is_empty()

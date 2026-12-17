@@ -164,8 +164,10 @@ pub fn ensure_local_server() -> io::Result<(Endpoint, Origin)> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-            cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+            // DETACHED_PROCESS | CREATE_NO_WINDOW. Not CREATE_NEW_PROCESS_GROUP:
+            // it turns Ctrl+C off for the server, and every shell it starts
+            // would inherit that (the server turns it back on too).
+            cmd.creation_flags(0x0000_0008 | 0x0800_0000);
         }
         if cmd.spawn().is_ok() {
             let deadline = Instant::now() + Duration::from_secs(5);

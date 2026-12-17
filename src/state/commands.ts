@@ -27,6 +27,8 @@ export interface Command {
   /** Default keystrokes on macOS and elsewhere (several allowed). */
   mac?: string[];
   other?: string[];
+  /** Windows' own, in place of `other`'s. */
+  windows?: string[];
   /** Shown in the Command Palette. */
   palette?: boolean;
   /** Opens a palette page of its own (a chevron in the list). */
@@ -62,9 +64,10 @@ async function copySelection() {
 }
 
 /** Paste (Nex's key for it): the paths of files copied in Finder or
- * Explorer, else the clipboard's text; with neither (an image),
- * Ctrl+V for the program to read the clipboard itself, as Windows Terminal
- * does: that is how Claude Code and the like paste images. */
+ * Explorer, else the clipboard's text; with neither (an image), the key a
+ * program reads the clipboard itself on: that is how Claude Code and the
+ * like paste images. Ctrl+V, but Alt+V on Windows, where Ctrl+V is the
+ * terminal's paste and those programs take Alt+V instead. */
 async function pasteClipboard() {
   const t = terminalRef(pane());
   if (!t) return;
@@ -72,7 +75,7 @@ async function pasteClipboard() {
   if (files.length) return t.pasteFiles(files);
   const text = await Clipboard.readText();
   if (text) t.paste(text);
-  else t.sendText("\x16");
+  else t.sendText(platform.os === "windows" ? "\x1bv" : "\x16");
 }
 
 function fontSize(delta: number | null) {
@@ -169,7 +172,7 @@ export const commands: Command[] = [
   { id: "pane.copyId", title: "Copy Pane ID", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) },
   { id: "pane.rename", title: "Rename Pane", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) },
   { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasPane, editRole: "copy", run: () => copySelection() },
-  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], palette: true, enabled: hasPane, editRole: "paste", run: () => pasteClipboard() },
+  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], windows: ["ctrl+v", "ctrl+shift+v", "shift+insert"], palette: true, enabled: hasPane, editRole: "paste", run: () => pasteClipboard() },
   { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasPane, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() },
   { id: "pane.previousPrompt", title: "Jump to Previous Prompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(true) },
   { id: "pane.nextPrompt", title: "Jump to Next Prompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(false) },
@@ -320,7 +323,7 @@ function toggleToolbarLayout() {
 const OMARCHY_ONLY = new Set(["pane.splitBestFit", "pane.splitLeft", "pane.splitRight", "pane.splitUp", "pane.splitDown"]);
 
 export function keymapBindings(c: Command, keymap: Keymap, superKey: SuperKey = settings().superKey, display = false): string[] {
-  const base = (isMac() ? c.mac : c.other) ?? [];
+  const base = (isMac() ? c.mac : (platform.os === "windows" && c.windows) || c.other) ?? [];
   if (keymap === "omarchy" && OMARCHY[c.id]) {
     const bound = OMARCHY[c.id].map((k) => [k, withSuper(k, superKey)] as const).filter(([, b]) => b != null);
     const keys = bound.map(([, b]) => b!);

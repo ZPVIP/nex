@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ctrl+C interrupts programs on Windows: the session server no longer starts in a process group of its own,
+  which kept Ctrl+C from every shell it started.
 - Copy, Paste and Select All (⌘C / ⌘V / ⌘A and the Edit menu) act on the focused text field in Settings, the Command Palette and the find bar, instead of the terminal behind them.
 - Selected rows in popovers and menus use white text on saturated accents (and Switch/Slider knobs stay white), and the terminal scrollbar can now be hovered, clicked, and dragged to scrub scrollback history.
 - Scrolling a terminal, dragging the edge between panes and moving through the Command Palette are smoother. A scrolled terminal moves the rows it has already drawn and draws only the new ones; panes tell their programs a new size once the drag rests; and an update from the server touches only the views of what changed.
@@ -75,7 +77,8 @@ In detail:
 - Toolbar layout (Settings ▸ Interface ▸ Toolbar), as Rex's: the tabs in a bar above or below the panes, or in the
   sidebar on the left or the right. Toggle Toolbar Layout switches between the bar above and the sidebar.
 - Pasting an image works in programs that paste images themselves (Claude Code): with no text on the clipboard,
-  Paste sends them Ctrl+V to read it, as Windows Terminal does.
+  Paste sends them the key they read it on, Ctrl+V (Alt+V on Windows). On Windows Ctrl+V pastes too, as in Windows
+  Terminal.
 - The first launch shows Nex's mark breathing over "Starting a shell…", with dots stepping in turn.
 - Pop-up menus in Settings are as wide as their longest item: "Automatic (Windows PowerShell)" no longer wraps
   over the next one.

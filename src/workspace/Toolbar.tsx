@@ -19,8 +19,7 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
-import { tabProgress, tabTitle, tabTitleParts } from "./titles";
-import { TitleLabel } from "./TitleLabel";
+import { tabPathName, tabProgress, tabTitle } from "./titles";
 import { setSidebarVisible, sidebarOpen } from "./Sidebar";
 
 function hint(commandId: string): string {
@@ -108,6 +107,7 @@ function TabPill(props: { tab: TabInfo; index: number }) {
         // The glass draws its own edge: the border's point goes to the padding.
         ...(dropLit() ? dropLitStyle() : active() && glassOn() ? { ...selectedGlass(), borderWidth: 0, paddingLeft: 7, paddingRight: 5 } : {}),
       }}
+      tooltip={tabPathName(props.tab) || title()}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       onPress={(e: any) => {
@@ -118,7 +118,13 @@ function TabPill(props: { tab: TabInfo; index: number }) {
     >
       <TabIconStack tab={props.tab} active={active()} size={22} />
       {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
-      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
+      {/* The whole name, cut off where the pill ends; the tooltip has all of it. */}
+      <Text
+        class={`flex-1 line-clamp-1 text-[13px] ${active() ? "text-tab-foreground" : "text-tab-foreground-inactive"}`}
+        style={{ textOverflow: "clip", flexShrink: 1, minWidth: 0 }}
+      >
+        {title()}
+      </Text>
       {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}
       {/* Rex: the selected tab ends in its menu (•••); a hovered tab offers Close. */}
       {hovered() ? (

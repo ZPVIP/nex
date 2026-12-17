@@ -6,10 +6,9 @@ import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { model, paneInfo, sessions } from "../nex/client";
 import { layoutPanes } from "../nex/types";
+import { isShell } from "../workspace/titles";
 import { settings } from "./settings";
 import { confirmClose } from "./ui";
-
-const SHELLS = /^-?(zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd)$/i;
 
 /** Whether closing `panes` would end a program. A pane started on a program
  * of its own (no shell) runs it until it exits; a shell does while it has
@@ -19,7 +18,7 @@ function busy(panes: number[]): boolean {
   return panes.some((id) => {
     const p = paneInfo(id);
     if (!p || p.exited !== null) return false;
-    return !SHELLS.test(p.program) || p.pid === null || Nex.hasChildren(p.pid);
+    return !isShell(p.program) || p.pid === null || Nex.hasChildren(p.pid);
   });
 }
 

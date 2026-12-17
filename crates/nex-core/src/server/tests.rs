@@ -232,3 +232,15 @@ fn a_marked_command_reports_its_code_and_how_long_it_ran() {
     assert!((250..5000).contains(&millis), "{millis}");
     h.shutdown();
 }
+
+#[test]
+fn host_name_is_the_short_name() {
+    let name = host_name();
+    assert!(!name.is_empty());
+    #[cfg(unix)]
+    {
+        assert!(!name.contains('.'), "{name}");
+        let out = std::process::Command::new("hostname").arg("-s").output().unwrap();
+        assert_eq!(name, String::from_utf8_lossy(&out.stdout).trim());
+    }
+}

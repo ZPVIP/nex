@@ -70,6 +70,26 @@ impl Default for ServerConfig {
     }
 }
 
+/// The machine's short name, as a shell prompt shows it (`macOS` for
+/// `macOS.local`). An app started from the Dock has no `HOSTNAME` in its
+/// environment, so Unix asks the system.
+pub fn host_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            let name = String::from_utf8_lossy(&buf[..end]);
+            if let Some(short) = name.split('.').next().filter(|s| !s.is_empty()) {
+                return short.to_owned();
+            }
+        }
+    }
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "localhost".into())
+}
+
 /// The shell a new pane runs: `NEX_SHELL`, else `pwsh`/`powershell` on
 /// Windows and `$SHELL` elsewhere.
 pub fn default_shell() -> Vec<String> {
@@ -1379,14 +1399,11 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
     let listener = TcpListener::bind(&config.listen)?;
     let address = listener.local_addr()?.to_string();
     let token = config.token.clone().unwrap_or_else(random_token);
-    let host_name = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "localhost".into());
     let info = ServerInfo {
         version: VERSION.into(),
         protocol: PROTOCOL_VERSION,
         pid: std::process::id(),
-        host_name,
+        host_name: host_name(),
         os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         started_at: now_secs(),
         address: address.clone(),

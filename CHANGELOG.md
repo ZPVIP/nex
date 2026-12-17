@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A tab at a shell prompt is named after its folder, as Settings ▸ Interface ▸ Customize tabs ▸ Tab name sets it: the folder's name first, user@host and the parent path, each on or off (all three: `nex: peng@mac:~/projects/`). A program running in front of the shell, such as vim, still names the tab with its own title. The name shows in full, cut off where the tab ends instead of ending in an ellipsis, and the tab's tooltip has all of it. The session server reports the machine's real short name (`macOS`, not `localhost`).
 - Green Graphite is the app's icon unless you chose another: the green screen in a graphite case.
 - The macOS icon is as large as the other apps' in the Dock and Finder again, in all fifteen colorways: the new icons had their margin applied twice. `scripts/render-macos-icons.ts` renders them at Apple's 824 of 1024.
 - On macOS, Nex asks at launch for Full Disk Access when it lacks it, and opens its page in System Settings. Without it, macOS keeps asking whether Nex may access data from other apps whenever a program in a terminal reads their files. When Nex has the access but its session server was started before it did, Nex offers to restart the server instead. Don't Ask Again turns the question off.

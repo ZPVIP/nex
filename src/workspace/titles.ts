@@ -2,7 +2,9 @@
 // program set, else its directory, as Rex generates titles.
 
 import { homedir } from "os";
-import { paneInfo } from "../nex/client";
+import { Nex } from "nex-native";
+import { paneInfo, status } from "../nex/client";
+import { settings } from "../state/settings";
 import type { Activity, PaneInfo, TabInfo } from "../nex/types";
 import { layoutPanes } from "../nex/types";
 
@@ -31,6 +33,13 @@ export function baseName(path: string): string {
   if (s === "~" || s === "/") return s;
   const parts = s.split("/").filter(Boolean);
   return parts[parts.length - 1] ?? s;
+}
+
+const SHELLS = /^-?(zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd)$/i;
+
+/** Whether `program` (a pane's foreground process) is a shell. */
+export function isShell(program: string): boolean {
+  return SHELLS.test(program);
 }
 
 /** A program title that is only the shell's own executable path is not informative. */
@@ -69,14 +78,64 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
   return { main: p.program, detail: p.cwd ? shortPath(p.cwd) : "" };
 }
 
-export function tabTitleParts(tab: TabInfo): TitleParts {
-  if (tab.name) return { main: tab.name, detail: "" };
-  return paneTitleParts(paneInfo(tab.focused));
+/** The parts a tab's name is made of (Settings ▸ Tabs ▸ Tab name). */
+export interface TabNameParts {
+  folderFirst: boolean;
+  userHost: boolean;
+  parentPath: boolean;
 }
 
+/** A folder as a tab names it: "nex: peng@mac:~/work/" with every part,
+ * "peng@mac:~/work/nex" without the folder first, "~/work/nex" with only
+ * the parent path. `who` is "user@host", or "" when it is not known. */
+export function formatTabName(cwd: string, parts: TabNameParts, who: string): string {
+  const path = shortPath(cwd) || cwd;
+  const name = baseName(cwd) || path;
+  const parent = path.endsWith(name) ? path.slice(0, path.length - name.length) : "";
+  const where = parts.parentPath ? (parts.folderFirst ? parent : path) : parts.folderFirst ? "" : name;
+  const host = parts.userHost ? who : "";
+  const at = host && where ? `${host}${parts.parentPath ? ":" : ": "}${where}` : host || where;
+  if (!parts.folderFirst) return at;
+  return at ? `${name}: ${at}` : name;
+}
+
+let user: string | null = null;
+function userName(): string {
+  if (user == null) {
+    try {
+      user = Nex.userName();
+    } catch {
+      user = "";
+    }
+  }
+  return user;
+}
+
+/** "user@host" of the server the panes run on. */
+export function userAtHost(): string {
+  const host = status().server?.host_name ?? "";
+  if (!host) return "";
+  return userName() ? `${userName()}@${host}` : host;
+}
+
+/** Where a tab's pane is, named as Settings ▸ Tabs ▸ Tab name sets it;
+ * "" when the pane has no folder. */
+export function tabPathName(tab: TabInfo): string {
+  const cwd = paneInfo(tab.focused)?.cwd;
+  if (!cwd) return "";
+  const s = settings();
+  return formatTabName(cwd, { folderFirst: s.tabNameFolderFirst, userHost: s.tabNameUserHost, parentPath: s.tabNameParentPath }, userAtHost());
+}
+
+/** A tab's name: the one a person gave it or its pane; while a program
+ * runs in front of the shell (vim, htop), the title it set; else where it
+ * is. A shell's own title ("user@host:~/dir") gives way to the folder. */
 export function tabTitle(tab: TabInfo): string {
   if (tab.name) return tab.name;
-  return paneTitle(paneInfo(tab.focused));
+  const pane = paneInfo(tab.focused);
+  if (pane?.name) return pane.name;
+  if (pane && !isShell(pane.program)) return paneTitle(pane);
+  return tabPathName(tab) || paneTitle(pane);
 }
 
 /** The most urgent activity among a tab's panes. */

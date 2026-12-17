@@ -62,8 +62,9 @@ The first release of Nex, an open-source clone of Rex, the terminal.
 In detail:
 
 - Ctrl+Alt+I and Ctrl+Alt+M reach the program on macOS; before they sent nothing.
-- Nex has its own icon: a green pixel prompt and cursor on a dark screen in a gray case, in the taskbar, the Dock, Settings ▸
-  General and the first launch. Settings ▸ General ▸ App Icon picks one of ten colorways.
+- Nex has its own icon: a green pixel prompt and cursor on a dark screen in a black case, in the taskbar, the Dock,
+  Settings ▸ General and the first launch. Settings ▸ General ▸ App Icon picks one of fifteen colorways: green, blue,
+  purple, red or amber, on black, graphite or white.
 - A light theme tints the window in its own hue, a step darker than the panes, instead of a grey: an inactive
   window's title bar no longer clashes with the panes under it.
 - Compact panes: hiding the sidebar gives the panes the whole window instead of bringing a tab bar in at the top;

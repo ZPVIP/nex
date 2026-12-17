@@ -116,18 +116,14 @@ function TabPill(props: { tab: TabInfo; index: number }) {
       }}
       onContextMenu={() => menu()}
     >
+      {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" label="Muted" /> : null}
       <TabIconStack tab={props.tab} active={active()} size={22} />
       {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
       <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
-      {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}
-      {/* Rex: the selected tab ends in its menu (•••); a hovered tab offers Close. */}
-      {hovered() ? (
-        <IconButton testID={`tab-close-${props.index}`} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
-      ) : active() ? (
-        <IconButton testID={`tab-more-${props.index}`} icon="dots" label="Tab Menu" onPress={() => menu()} />
-      ) : (
-        <View class="w-6" />
-      )}
+      {/* The selected or hovered tab ends in its menu (•••), the same as a
+          right click; it never turns into Close, so a click can't close the
+          tab by accident. */}
+      {active() || hovered() ? <IconButton testID={`tab-more-${props.index}`} icon="dots" label="Tab Menu" onPress={() => menu()} /> : <View class="w-6" />}
       {progress() != null ? <ProgressBar value={progress()!} class="absolute left-4 right-4 bottom-[3px]" /> : null}
     </View>
   );

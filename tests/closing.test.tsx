@@ -19,8 +19,8 @@ async function start(running: boolean) {
   while (app.shows(`id:tab-${before}`)) before++;
   await app.press("id:toolbar-new-tab");
   await app.waitFor(`id:tab-${before}`, { timeout: 10000 });
-  await app.hover(`id:tab-${before}`);
-  await app.press(`id:tab-close-${before}`);
+  await app.press(`id:tab-more-${before}`);
+  await app.chooseMenuItem("Close Tab");
   return { app, tab: `id:tab-${before}` };
 }
 

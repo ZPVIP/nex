@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A tab's ••• stays the tab menu under the pointer, the same menu as a right click, instead of turning into Close, so a click can't close a tab by accident. The sidebar's tabs do the same. A muted tab shows its muted mark before the icon.
 - Ctrl+C interrupts programs on Windows: the session server no longer starts in a process group of its own,
   which kept Ctrl+C from every shell it started.
 - Copy, Paste and Select All (⌘C / ⌘V / ⌘A and the Edit menu) act on the focused text field in Settings, the Command Palette and the find bar, instead of the terminal behind them.

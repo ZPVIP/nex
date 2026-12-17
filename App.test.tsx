@@ -35,19 +35,21 @@ test("connects and shows a session with a tab and a pane", async () => {
   expect(app.count("id:pane-area")).toBe(1);
 });
 
-test("the toolbar's + opens a tab; its × asks before closing when set to, keeping it by default", async () => {
+test("the toolbar's + opens a tab; its menu's Close Tab asks before closing when set to, keeping it by default", async () => {
   const app = await start({ closeConfirm: "always" });
   await app.press("id:toolbar-new-tab");
   await app.waitFor("id:tab-1", { timeout: 10000 });
-  // The selected tab shows its menu (•••); Close shows on hover.
+  // The selected tab shows its menu (•••), and still does under the pointer.
   expect(app.shows("id:tab-more-1")).toBe(true);
   await app.hover("id:tab-1");
-  await app.press("id:tab-close-1");
+  expect(app.shows("id:tab-more-1")).toBe(true);
+  await app.press("id:tab-more-1");
+  await app.chooseMenuItem("Close Tab");
   await app.waitFor("id:confirm-close");
   await app.press("id:confirm-keep");
   expect(app.shows("id:tab-1")).toBe(true);
-  await app.hover("id:tab-1");
-  await app.press("id:tab-close-1");
+  await app.press("id:tab-more-1");
+  await app.chooseMenuItem("Close Tab");
   await app.press("id:confirm-close-action");
   await app.waitUntil(() => !app.shows("id:tab-1"), { timeout: 10000 });
 });

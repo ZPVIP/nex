@@ -5,11 +5,11 @@
 
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
-import { Window } from "nsh/desktop";
+import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { closeOverlay, diagnosticsOpen, find, hoveredPane, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
+import { closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -51,6 +51,20 @@ const splitTarget = () => {
   return h != null && tabOfPane(h)?.tab.id === currentTab()?.id ? h : pane();
 };
 const hasPane = () => pane() != null;
+/** The app's other window in front (Settings, Diagnostics), if one is:
+ * Close and Close Pane close it, as Cmd+W closes the key window, rather
+ * than the pane behind it. */
+const frontSecondary = () => {
+  const front = focusedWindow();
+  const main = mainWindow();
+  return front != null && main != null && front.id !== main.id ? front : null;
+};
+const canClose = () => frontSecondary() != null || hasPane();
+function closeFront() {
+  const win = frontSecondary();
+  if (win) win.close();
+  else if (pane() != null) requestClosePane(pane()!);
+}
 const multiPane = () => {
   const t = currentTab();
   return !!t && layoutPanes(t.layout).length > 1;
@@ -86,7 +100,7 @@ function fontSize(delta: number | null) {
 export const commands: Command[] = [
   // Window
   { id: "window.toggleFullScreen", title: "Toggle Full Screen", group: "Window", mac: ["ctrl+cmd+f"], other: ["f11"], palette: true, run: () => toggleFullScreen() },
-  { id: "window.close", title: "Close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: hasPane, run: () => requestClosePane(pane()!) },
+  { id: "window.close", title: "Close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: canClose, run: closeFront },
   // App
   { id: "app.commandPalette", title: "Command Palette...", group: "App", mac: ["cmd+shift+p"], other: ["ctrl+shift+p"], run: () => openPalette() },
   { id: "app.settings", title: "Settings...", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings() },
@@ -144,7 +158,7 @@ export const commands: Command[] = [
   { id: "pane.moveUp", title: "Move Pane Up", group: "Pane", mac: ["cmd+alt+shift+up"], other: ["ctrl+alt+shift+up"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Up") },
   { id: "pane.moveDown", title: "Move Pane Down", group: "Pane", mac: ["cmd+alt+shift+down"], other: ["ctrl+alt+shift+down"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Down") },
   { id: "pane.zoom", title: "Zoom Pane", group: "Pane", mac: ["cmd+shift+enter"], other: ["ctrl+shift+z"], palette: true, enabled: multiPane, run: () => A.zoom(pane()!) },
-  { id: "pane.close", title: "Close Pane", group: "Pane", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: true, enabled: hasPane, run: () => requestClosePane(pane()!) },
+  { id: "pane.close", title: "Close Pane", group: "Pane", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: true, enabled: canClose, run: closeFront },
   { id: "pane.closeOthers", title: "Close Other Panes", group: "Pane", palette: true, enabled: multiPane, run: () => closeOtherPanes() },
   { id: "pane.shrinkWidth", title: "Shrink Pane Width", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", -0.05) },
   { id: "pane.growWidth", title: "Grow Pane Width", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", 0.05) },

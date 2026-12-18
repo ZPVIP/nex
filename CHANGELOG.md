@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ⌘W (Ctrl+Shift+W) with Settings or Diagnostics in front closes that window, instead of the pane in the main window behind it.
 - Ctrl+C interrupts programs on Windows: the session server no longer starts in a process group of its own,
   which kept Ctrl+C from every shell it started.
 - Copy, Paste and Select All (⌘C / ⌘V / ⌘A and the Edit menu) act on the focused text field in Settings, the Command Palette and the find bar, instead of the terminal behind them.

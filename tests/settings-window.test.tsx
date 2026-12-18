@@ -46,6 +46,29 @@ test("re-opening Settings while already open brings it to the front and keeps it
   main.dispose();
 }, 40000);
 
+test("Cmd+W with Settings in front closes Settings, not the pane behind it", async () => {
+  const app = await open("../App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 7 }) },
+  });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  const main = app.window("main");
+  const settings = app.window("settings");
+
+  await app.keyboard.press("cmd+,");
+  await app.waitFor("id:settings-nav-developer", { timeout: 10000 });
+  expect(settings.state()?.focused).toBe(true);
+
+  await app.keyboard.press("cmd+w");
+  await app.waitUntil(() => settings.state() === null, { timeout: 5000 });
+  // The pane behind it is still there.
+  expect(app.shows("id:pane-terminal")).toBe(true);
+
+  main.dispose();
+}, 40000);
+
 test("Developer page shows and copies the installed app version from shellInfo", async () => {
   const app = await open("../App.tsx", {
     width: 1100,

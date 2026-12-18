@@ -2,9 +2,7 @@
 // program set, else its directory, as Rex generates titles.
 
 import { homedir } from "os";
-import { Nex } from "nex-native";
-import { paneInfo, status } from "../nex/client";
-import { settings } from "../state/settings";
+import { paneInfo } from "../nex/client";
 import type { Activity, PaneInfo, TabInfo } from "../nex/types";
 import { layoutPanes } from "../nex/types";
 
@@ -78,64 +76,44 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
   return { main: p.program, detail: p.cwd ? shortPath(p.cwd) : "" };
 }
 
-/** The parts a tab's name is made of (Settings ▸ Tabs ▸ Tab name). */
-export interface TabNameParts {
-  folderFirst: boolean;
-  userHost: boolean;
-  parentPath: boolean;
+/** A shell at its prompt, unnamed, in a known folder: its tab is named
+ * after that folder rather than the shell's own title. */
+function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
+  return !!p && !p.name && !!p.cwd && isShell(p.program);
 }
 
-/** A folder as a tab names it: "nex: peng@mac:~/work/" with every part,
- * "peng@mac:~/work/nex" without the folder first, "~/work/nex" with only
- * the parent path. `who` is "user@host", or "" when it is not known. */
-export function formatTabName(cwd: string, parts: TabNameParts, who: string): string {
+/** A folder as a tab names it: its name, then the folder it is in
+ * ("nex" "~/work/"); the home folder and the root have no parent. */
+function folderTitleParts(cwd: string): TitleParts {
   const path = shortPath(cwd) || cwd;
   const name = baseName(cwd) || path;
-  const parent = path.endsWith(name) ? path.slice(0, path.length - name.length) : "";
-  const where = parts.parentPath ? (parts.folderFirst ? parent : path) : parts.folderFirst ? "" : name;
-  const host = parts.userHost ? who : "";
-  const at = host && where ? `${host}${parts.parentPath ? ":" : ": "}${where}` : host || where;
-  if (!parts.folderFirst) return at;
-  return at ? `${name}: ${at}` : name;
+  return { main: name, detail: path.endsWith(name) ? path.slice(0, path.length - name.length) : "" };
 }
 
-let user: string | null = null;
-function userName(): string {
-  if (user == null) {
-    try {
-      user = Nex.userName();
-    } catch {
-      user = "";
-    }
-  }
-  return user;
+/** What a pane names its tab: at a shell prompt its folder, else as the
+ * pane names itself (a program's title, with its folder beside it). */
+export function tabPaneTitleParts(p: PaneInfo | undefined): TitleParts {
+  return atPrompt(p) ? folderTitleParts(p.cwd) : paneTitleParts(p);
 }
 
-/** "user@host" of the server the panes run on. */
-export function userAtHost(): string {
-  const host = status().server?.host_name ?? "";
-  if (!host) return "";
-  return userName() ? `${userName()}@${host}` : host;
+export function tabTitleParts(tab: TabInfo): TitleParts {
+  if (tab.name) return { main: tab.name, detail: "" };
+  return tabPaneTitleParts(paneInfo(tab.focused));
 }
 
-/** Where a tab's pane is, named as Settings ▸ Tabs ▸ Tab name sets it;
- * "" when the pane has no folder. */
-export function tabPathName(tab: TabInfo): string {
-  const cwd = paneInfo(tab.focused)?.cwd;
-  if (!cwd) return "";
-  const s = settings();
-  return formatTabName(cwd, { folderFirst: s.tabNameFolderFirst, userHost: s.tabNameUserHost, parentPath: s.tabNameParentPath }, userAtHost());
-}
-
-/** A tab's name: the one a person gave it or its pane; while a program
- * runs in front of the shell (vim, htop), the title it set; else where it
- * is. A shell's own title ("user@host:~/dir") gives way to the folder. */
+/** A tab's name: the one a person gave it, its folder at a shell prompt,
+ * else its pane's title. */
 export function tabTitle(tab: TabInfo): string {
   if (tab.name) return tab.name;
-  const pane = paneInfo(tab.focused);
-  if (pane?.name) return pane.name;
-  if (pane && !isShell(pane.program)) return paneTitle(pane);
-  return tabPathName(tab) || paneTitle(pane);
+  const p = paneInfo(tab.focused);
+  return atPrompt(p) ? baseName(p.cwd) : paneTitle(p);
+}
+
+/** A tab's tooltip: the folder's whole path at a shell prompt, else its
+ * name, so a title cut off at the tab's edge can still be read. */
+export function tabTooltip(tab: TabInfo): string {
+  const p = paneInfo(tab.focused);
+  return !tab.name && atPrompt(p) ? shortPath(p.cwd) || p.cwd : tabTitle(tab);
 }
 
 /** The most urgent activity among a tab's panes. */

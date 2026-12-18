@@ -1,29 +1,53 @@
-// What a tab is called from its folder, as Settings ▸ Tabs ▸ Tab name sets it.
+// What a tab is called: at a shell prompt its folder, with the folder it is
+// in beside it; a program keeps its own title and its folder.
 
+import { homedir } from "os";
 import { expect, test } from "nsh/test";
-import { formatTabName } from "../src/workspace/titles";
+import type { PaneInfo } from "../src/nex/types";
+import { tabPaneTitleParts } from "../src/workspace/titles";
 
-const cwd = "~/projects/ruby/ioaire-gateway-agent";
-const who = "peng@mac";
-const name = (folderFirst: boolean, userHost: boolean, parentPath: boolean) => formatTabName(cwd, { folderFirst, userHost, parentPath }, who);
+function pane(overrides: Partial<PaneInfo> = {}): PaneInfo {
+  return {
+    id: 1,
+    name: null,
+    title: "zsh",
+    cwd: "/tmp/work/nex",
+    program: "zsh",
+    pid: null,
+    cols: 80,
+    rows: 24,
+    exited: null,
+    activity: "Idle",
+    activity_message: null,
+    progress: null,
+    bell: false,
+    owner: null,
+    last_output_ms: 0,
+    at_prompt: true,
+    ...overrides,
+  };
+}
 
-test("each combination of the folder first, user@host and the parent path", () => {
-  expect(name(true, true, true)).toBe("ioaire-gateway-agent: peng@mac:~/projects/ruby/");
-  expect(name(false, true, true)).toBe("peng@mac:~/projects/ruby/ioaire-gateway-agent");
-  expect(name(false, true, false)).toBe("peng@mac: ioaire-gateway-agent");
-  expect(name(false, false, true)).toBe("~/projects/ruby/ioaire-gateway-agent");
-  expect(name(true, false, true)).toBe("ioaire-gateway-agent: ~/projects/ruby/");
-  expect(name(true, true, false)).toBe("ioaire-gateway-agent: peng@mac");
-  expect(name(true, false, false)).toBe("ioaire-gateway-agent");
-  expect(name(false, false, false)).toBe("ioaire-gateway-agent");
+const home = homedir().replace(/\\/g, "/").replace(/\/+$/, "");
+
+test("a shell at its prompt names the tab after its folder, the parent path beside it", () => {
+  expect(tabPaneTitleParts(pane())).toEqual({ main: "nex", detail: "/tmp/work/" });
+  expect(tabPaneTitleParts(pane({ cwd: `${home}/projects/nex` }))).toEqual({ main: "nex", detail: "~/projects/" });
+  expect(tabPaneTitleParts(pane({ program: "-bash", title: "peng@mac:~/projects/nex" }))).toEqual({ main: "nex", detail: "/tmp/work/" });
 });
 
 test("the home folder and the root have no parent to show", () => {
-  expect(formatTabName("~", { folderFirst: true, userHost: false, parentPath: true }, who)).toBe("~");
-  expect(formatTabName("/", { folderFirst: false, userHost: true, parentPath: true }, who)).toBe("peng@mac:/");
-  expect(formatTabName("/Users", { folderFirst: true, userHost: false, parentPath: true }, who)).toBe("Users: /");
+  expect(tabPaneTitleParts(pane({ cwd: home }))).toEqual({ main: "~", detail: "" });
+  expect(tabPaneTitleParts(pane({ cwd: "/" }))).toEqual({ main: "/", detail: "" });
+  expect(tabPaneTitleParts(pane({ cwd: "/Users" }))).toEqual({ main: "Users", detail: "/" });
 });
 
-test("user@host is left out while it is not known", () => {
-  expect(formatTabName(cwd, { folderFirst: false, userHost: true, parentPath: true }, "")).toBe(cwd);
+test("a program keeps its own title and its folder", () => {
+  expect(tabPaneTitleParts(pane({ program: "claude", title: "✳ Claude Code" }))).toEqual({ main: "✳ Claude Code", detail: "/tmp/work/nex" });
+  expect(tabPaneTitleParts(pane({ program: "nvim", title: "nvim ~/work/nex/App.tsx" }))).toEqual({ main: "nvim ~/work/nex/App.tsx", detail: "" });
+});
+
+test("a pane's own name, or a shell with no folder, is shown as before", () => {
+  expect(tabPaneTitleParts(pane({ name: "server" }))).toEqual({ main: "server", detail: "" });
+  expect(tabPaneTitleParts(pane({ cwd: "" }))).toEqual({ main: "zsh", detail: "" });
 });

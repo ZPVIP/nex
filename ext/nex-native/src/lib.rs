@@ -326,7 +326,9 @@ impl Nex {
 
     /// The machine's name.
     pub fn host_name() -> String {
-        nex_core::server::host_name()
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "localhost".into())
     }
 
     /// The user's name.

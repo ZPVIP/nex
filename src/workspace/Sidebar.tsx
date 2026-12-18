@@ -21,7 +21,8 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, StatusDot, TabIconStack } from "../ui";
-import { tabActivity, tabPathName, tabTitle } from "./titles";
+import { tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { TitleLabel } from "./TitleLabel";
 
 /** The sidebar's default width, and how narrow and wide its edge drags it. */
 export const SIDEBAR_WIDTH = 260;
@@ -173,7 +174,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r: any) => (el = r)}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={tabPathName(props.tab) || tabTitle(props.tab)}
+      tooltip={tabTooltip(props.tab)}
       accessibilityState={{ selected: lit() }}
       class={`h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full ${fill()}`}
       style={
@@ -193,12 +194,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       onContextMenu={() => void menu()}
     >
       <TabIconStack tab={props.tab} active={lit()} size={22} />
-      <Text
-        class={`flex-1 line-clamp-1 text-[13px] ${lit() ? "font-medium text-foreground" : "text-tab-foreground-inactive"}`}
-        style={{ textOverflow: "clip", flexShrink: 1, minWidth: 0 }}
-      >
-        {tabTitle(props.tab)}
-      </Text>
+      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={lit() ? "font-medium text-foreground" : "text-tab-foreground-inactive"} />
       {hovered() ? (
         <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
       ) : lit() ? (

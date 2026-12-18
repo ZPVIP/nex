@@ -16,7 +16,6 @@ import {
   type Visibility,
 } from "../state/settings";
 import { Caption, Card, DisclosureRow, InterfaceStyleArt, PopupSelect, Row, SchemeArt, Section, Segmented, Stepper, Switch, TabIconStack, Tile, Value } from "../ui";
-import { formatTabName, userAtHost } from "../workspace/titles";
 import { goTo } from "./SettingsWindow";
 
 const VISIBILITY = [
@@ -177,29 +176,6 @@ export function TabsPage() {
         <Card>
           <Row first label="Tabs fill available space" control={<Switch label="Tabs fill available space" checked={s().tabsFill} onChange={(v) => setSetting("tabsFill", v)} />} />
           <Row label="Show tab numbers" description="The number Go to Tab takes." control={<Switch label="Show tab numbers" checked={s().showTabNumbers} onChange={(v) => setSetting("showTabNumbers", v)} />} />
-        </Card>
-      </Section>
-      <Section title="Tab name">
-        <Card>
-          <Row
-            first
-            label="Preview"
-            description="A tab you have not renamed is named after its folder."
-            control={
-              <View testID="tab-name-preview">
-                <Value
-                  text={formatTabName(
-                    "~/projects/nex",
-                    { folderFirst: s().tabNameFolderFirst, userHost: s().tabNameUserHost, parentPath: s().tabNameParentPath },
-                    userAtHost() || "user@host",
-                  )}
-                />
-              </View>
-            }
-          />
-          <Row label="Folder name first" control={<Switch label="Folder name first" checked={s().tabNameFolderFirst} onChange={(v) => setSetting("tabNameFolderFirst", v)} />} />
-          <Row label="Show user@host" control={<Switch label="Show user@host" checked={s().tabNameUserHost} onChange={(v) => setSetting("tabNameUserHost", v)} />} />
-          <Row label="Show parent path" control={<Switch label="Show parent path" checked={s().tabNameParentPath} onChange={(v) => setSetting("tabNameParentPath", v)} />} />
         </Card>
       </Section>
       <Section title="Tab icons">

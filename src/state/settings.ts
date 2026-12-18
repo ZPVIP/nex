@@ -72,11 +72,6 @@ export interface Settings {
   /** Shells added by hand, offered beside those found (Windows). */
   customShells: CustomShell[];
   showTabNumbers: boolean;
-  /** What a tab is called when nobody named it, from where its pane is:
-   * the folder's name first, who and which machine, the folder it is in. */
-  tabNameFolderFirst: boolean;
-  tabNameUserHost: boolean;
-  tabNameParentPath: boolean;
   // Interface ▸ Panes (customize)
   paddingX: number;
   paddingY: number;
@@ -212,9 +207,6 @@ export const defaultSettings: Settings = {
   shell: "auto",
   customShells: [],
   showTabNumbers: false,
-  tabNameFolderFirst: true,
-  tabNameUserHost: false,
-  tabNameParentPath: true,
   paddingX: 10,
   paddingY: 6,
   programFill: "automatic",

@@ -14,6 +14,7 @@ import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/p
 import { recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
 import { startUpdates } from "./src/state/updates";
+import { startDiskAccessCheck } from "./src/state/diskAccess";
 import { startAnalytics } from "./src/state/analytics";
 import { loadSettings, settings } from "./src/state/settings";
 import { startAppIcon } from "./src/state/appIcon";
@@ -60,7 +61,7 @@ const compactPanes = computed(() => settings().paneStyle === "compact");
 import { CommandPalette } from "./src/overlays/CommandPalette";
 import { SessionSwitcher } from "./src/overlays/SessionSwitcher";
 import { ActivityPopover } from "./src/overlays/ActivityPopover";
-import { ConfirmClose, Toasts } from "./src/overlays/Notices";
+import { ConfirmClose, DiskAccessRequest, Toasts } from "./src/overlays/Notices";
 import { SettingsWindow } from "./src/settings/SettingsWindow";
 import { DiagnosticsWindow } from "./src/diagnostics/DiagnosticsWindow";
 import { loadCustomThemes } from "./src/state/customThemes";
@@ -284,6 +285,7 @@ function Workspace() {
       </If>
       <Toasts onShowPane={showPane} />
       <ConfirmClose />
+      <DiskAccessRequest />
     </View>
   );
 }
@@ -315,6 +317,7 @@ function App() {
   startDemo();
   startShellSync();
   startUpdates();
+  startDiskAccessCheck();
   startAppIcon();
   startAppMenu();
   startAnalytics(settingsLoaded);

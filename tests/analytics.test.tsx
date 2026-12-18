@@ -14,7 +14,7 @@ async function run(opts: { installed: boolean; share?: boolean }) {
     platform: "macos",
     width: 1200,
     height: 720,
-    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 7, shareUsage: opts.share ?? true }) },
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 7, askFullDiskAccess: false, shareUsage: opts.share ?? true }) },
     network: {
       "POST https://nsmetry.huacnlee-account.workers.dev/api/events/batch": (request) => {
         sent.push(JSON.parse(request.body ?? "{}"));

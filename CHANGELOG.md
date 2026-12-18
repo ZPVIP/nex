@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On macOS, Nex asks at launch for Full Disk Access when it lacks it, and opens its page in System Settings. Without it, macOS keeps asking whether Nex may access data from other apps whenever a program in a terminal reads their files. When Nex has the access but its session server was started before it did, Nex offers to restart the server instead. Don't Ask Again turns the question off.
 - ⌘W (Ctrl+Shift+W) with Settings or Diagnostics in front closes that window, instead of the pane in the main window behind it.
 - Ctrl+C interrupts programs on Windows: the session server no longer starts in a process group of its own,
   which kept Ctrl+C from every shell it started.

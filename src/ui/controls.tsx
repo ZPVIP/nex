@@ -96,7 +96,7 @@ export function Segmented<T extends string>(props: { value: T; options: Option<T
     <ToggleGroup
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`flex-row h-7 rounded-full p-0.5 gap-0.5 ${glassOn() ? "border border-glass-highlight" : "bg-segment-track"} ${props.fullWidth ? "w-full" : ""}`}
+      class={`flex-row items-center h-7 rounded-full gap-0.5 ${glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"} ${props.fullWidth ? "w-full" : ""}`}
       style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
     >
       {props.options.map((o) => {

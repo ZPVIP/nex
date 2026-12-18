@@ -7,7 +7,7 @@ import { expect, open, test } from "nsh/test";
 
 const UPDATE = { version: "9.9.10", build: 2, notes: "", canInstall: true };
 
-async function start(settings: object = {}) {
+async function start(settings: object = {}, update: object = UPDATE) {
   const calls: string[] = [];
   const app = await open("../App.tsx", {
     width: 1100,
@@ -17,7 +17,7 @@ async function start(settings: object = {}) {
     modules: {
       "nsh/updater": {
         shellInfo: { version: "9.9.9", build: 1 },
-        checkForUpdate: () => UPDATE,
+        checkForUpdate: () => update,
         downloadUpdate: () => void calls.push("download"),
         installOnQuit: () => void calls.push("onQuit"),
         installAndRestart: () => void calls.push("restart"),
@@ -46,5 +46,12 @@ test("with downloads off it offers the update, and closes", async () => {
   await app.waitFor("text:Update Now");
   await app.press("id:update-notice-close");
   expect(app.shows("id:update-notice")).toBe(false);
+  expect(calls).toEqual([]);
+}, 60000);
+
+test("an update this run cannot install offers its download", async () => {
+  const { app, calls } = await start({ autoDownloadUpdates: true }, { ...UPDATE, canInstall: false, url: "https://example.com/nex.tar.gz" });
+  await app.waitFor("text:Download");
+  await app.press("id:update-notice-action");
   expect(calls).toEqual([]);
 }, 60000);

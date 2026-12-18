@@ -4,7 +4,7 @@
 // the app quits or on "Install Update and Relaunch". Sessions run in the
 // server, so a relaunch keeps them going.
 
-import { computed, signal } from "nsh";
+import { computed, openUrl, signal } from "nsh";
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit, shellInfo, type AppUpdate } from "nsh/updater";
 import { Nex } from "nex-native";
 import { setSetting, settings } from "./settings";
@@ -43,7 +43,7 @@ export const updateNotice = computed((): UpdateNotice | null => {
   if (!telling()) return null;
   switch (s.kind) {
     case "available":
-      return { text: `Nex ${s.update.version} is available`, busy: false, ready: false, action: s.update.canInstall ? "Update Now" : undefined };
+      return { text: `Nex ${s.update.version} is available`, busy: false, ready: false, action: s.update.canInstall ? "Update Now" : "Download" };
     case "downloading":
       return { text: s.progress ? `Downloading update… ${Math.round(s.progress * 100)}%` : "Downloading update…", busy: true, ready: false };
     case "ready":
@@ -170,11 +170,16 @@ async function download(update: AppUpdate, quiet: boolean): Promise<boolean> {
   }
 }
 
-/** Downloads the update found (when it has not been) and relaunches into it. */
+/** Downloads the update found (when it has not been) and relaunches into it.
+ * Where this run cannot replace the app (`canInstall` false: a read-only or
+ * translocated location), it opens the update's download page instead. */
 export async function installUpdate(): Promise<void> {
   const st = updateState();
   if (st.kind === "available") {
-    if (!st.update.canInstall) return;
+    if (!st.update.canInstall) {
+      void openUrl(st.update.url ?? "https://github.com/huacnlee/nex/releases/latest");
+      return;
+    }
     if (!(await download(st.update, false))) return;
   } else if (st.kind !== "ready") {
     return;

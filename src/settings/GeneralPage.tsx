@@ -82,6 +82,7 @@ function UpdateCard() {
     const s = st();
     if (s.kind === "ready") return <Button testID="update-restart" variant="primary" label="Restart to Update" onPress={() => void installUpdate()} />;
     if (s.kind === "available" && s.update.canInstall) return <Button testID="update-install" variant="primary" label="Install Update" onPress={() => void installUpdate()} />;
+    if (s.kind === "available") return <Button testID="update-download" variant="primary" label="Download" onPress={() => void installUpdate()} />;
     if (s.kind === "downloading") return null;
     return (
       <Button

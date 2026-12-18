@@ -147,6 +147,9 @@ export interface Settings {
   shortcuts: Record<string, string | null>;
   // Onboarding
   onboarded: boolean;
+  /** macOS: ask at launch for Full Disk Access while the app or its server
+   * lacks it. "Don't Ask Again" turns it off. */
+  askFullDiskAccess: boolean;
   // Sidebar
   sidebarVisible: boolean;
   /** Where the tabs live: a bar above or below the panes, or the sidebar on
@@ -269,6 +272,7 @@ export const defaultSettings: Settings = {
   remoteHosts: [],
   shortcuts: {},
   onboarded: false,
+  askFullDiskAccess: true,
   sidebarVisible: true,
   toolbarLayout: "left",
   sidebarWidth: 260,

@@ -13,7 +13,7 @@ async function start(settings: object = {}, update: object = UPDATE) {
     width: 1100,
     height: 700,
     platform: "macos",
-    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, revision: 7, ...settings }) },
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, askFullDiskAccess: false, revision: 7, ...settings }) },
     modules: {
       "nsh/updater": {
         shellInfo: { version: "9.9.9", build: 1 },

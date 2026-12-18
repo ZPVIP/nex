@@ -9,6 +9,7 @@
 
 mod app_icon;
 mod children;
+mod disk_access;
 mod draw;
 mod files;
 mod fonts;
@@ -281,6 +282,18 @@ impl Nex {
     /// This build's version.
     pub fn version() -> String {
         option_env!("NEX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
+    }
+
+    /// Whether the app has Full Disk Access (see `disk_access`): null off
+    /// macOS.
+    pub fn full_disk_access() -> Option<bool> {
+        disk_access::granted()
+    }
+
+    /// The folder only a process with Full Disk Access can list, for asking
+    /// the server whether it has it: null off macOS.
+    pub fn full_disk_access_probe() -> Option<String> {
+        disk_access::probe_dir().map(|p| p.to_string_lossy().into_owned())
     }
 
     /// Where `nexd` was found, or null when the app runs its own server.

@@ -1,8 +1,9 @@
 // In-app notices in the corner Settings ▸ Notifications chooses, and the
 // close confirmation, which names what will end and defaults to keeping
-// it running.
+// it running, and the launch's Full Disk Access request (macOS).
 
 import { Text, View } from "nsh";
+import { diskAccessPrompt, dismissDiskAccess, openDiskAccessSettings, restartServer } from "../state/diskAccess";
 import { settings } from "../state/settings";
 import { dismissToast, toasts, type Toast } from "../state/toasts";
 import { confirmClose } from "../state/ui";
@@ -110,6 +111,51 @@ export function ConfirmClose() {
           ]}
         />
       )}
+    </If>
+  );
+}
+
+/** The app or its server lacks Full Disk Access: "Not Now" (the default)
+ * asks again at the next launch. */
+export function DiskAccessRequest() {
+  return (
+    <If when={diskAccessPrompt()}>
+      {(p) =>
+        p() === "grant" ? (
+          <Dialog
+            testID="disk-access"
+            title="Give Nex Full Disk Access"
+            body={
+              "Without it, macOS keeps asking whether Nex may access data from other apps whenever a program in a terminal reads their files. " +
+              "Turn on Nex under Privacy & Security ▸ Full Disk Access, then quit and reopen Nex. " +
+              "If Nex is already on, a Nex update changed its signature: remove it with − and add it again."
+            }
+            icon="warning"
+            width={420}
+            cancel={{ label: "Not Now", testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
+            actions={[
+              { label: "Don't Ask Again", variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
+              { label: "Open System Settings", variant: "primary", testID: "disk-access-open", run: openDiskAccessSettings },
+            ]}
+          />
+        ) : (
+          <Dialog
+            testID="disk-access"
+            title="Restart the session server?"
+            body={
+              "Nex has Full Disk Access, but its session server was started before it did, so macOS still asks whether Nex may access data from other apps. " +
+              "Restarting the server gives it the access, and ends every program running in Nex."
+            }
+            icon="warning"
+            width={420}
+            cancel={{ label: "Not Now", testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
+            actions={[
+              { label: "Don't Ask Again", variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
+              { label: "Restart Server", variant: "danger", testID: "disk-access-restart", run: restartServer },
+            ]}
+          />
+        )
+      }
     </If>
   );
 }

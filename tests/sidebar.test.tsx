@@ -15,7 +15,8 @@ test("dragging the sidebar's edge resizes it, within its bounds", async () => {
   expect(app.layout("id:session-sidebar")!.width).toBe(260);
   await app.drag("id:sidebar-resize", { x: 60, y: 0 }, { hold: 120 });
   await app.waitUntil(() => app.layout("id:session-sidebar")!.width === 320, { timeout: 5000 });
-  expect(JSON.parse(app.storage()["nex.settings.v1"]).sidebarWidth).toBe(320);
+  // The width follows the pointer while dragging; it is kept once the button is let go.
+  await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"]).sidebarWidth === 320, { timeout: 5000 });
   // Never narrower than its minimum.
   await app.drag("id:sidebar-resize", { x: -400, y: 0 }, { hold: 120 });
   await app.waitUntil(() => app.layout("id:session-sidebar")!.width === 180, { timeout: 5000 });

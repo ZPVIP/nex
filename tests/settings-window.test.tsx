@@ -105,6 +105,13 @@ test("Terminal font picker lists system monospaced fonts and toggles to All Font
     height: 700,
     platform: "macos",
     storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, revision: 7 }) },
+    // The installed families are the host's (a Linux runner has no Menlo): fix them.
+    modules: {
+      "nex-native": {
+        "Nex.monospacedFontFamilies": ["Menlo", "Monaco", "SF Mono"],
+        "Nex.fontFamilies": ["Helvetica", "Menlo", "Monaco", "SF Mono", "Times New Roman"],
+      },
+    },
   });
   await app.waitFor("id:pane-terminal", { timeout: 20000 });
   await app.keyboard.press("cmd+,");

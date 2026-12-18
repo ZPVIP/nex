@@ -40,7 +40,9 @@ defaults:
 jobs:
   check:
     name: ${{ matrix.platform }}
-    timeout-minutes: 25
+    # Linux builds libghostty-vt from source with Zig and the GTK/WebKit stack cold;
+    # 25 minutes cut every Linux run short, so its cache was never saved.
+    timeout-minutes: ${{ matrix.platform == 'linux' && 50 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +67,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}-nsh-${{ steps.nsh.outputs.cachekey }}
+          # Save from main only (a PR restores main's): one entry per platform is
+          # 1-2.6 GB against the repo's 10 GB. Save after failures too, so a red
+          # main still leaves a warm cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
           workspaces: |
             crates/nex-core
             crates/nexd

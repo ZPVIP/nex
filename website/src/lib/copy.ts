@@ -11,7 +11,7 @@ const en = {
   readScript: 'Read the script',
   installNotes: {
     macos: 'Apple silicon. Installs to ~/Applications without sudo, then updates itself.',
-    windows: 'x86_64. Installs for your user and adds Nex to the Start menu, then updates itself.',
+    windows: 'x86_64 and arm64. Installs for your user and adds Nex to the Start menu, then updates itself.',
     linux: 'x86_64. Installs to ~/.local/share without sudo and adds Nex to your applications, then updates itself.',
   },
   sponsorText: 'If Nex is useful to you, please sponsor me.', sponsorButton: 'Sponsor on GitHub',
@@ -69,7 +69,7 @@ const zh: typeof en = {
   readScript: '查看脚本',
   installNotes: {
     macos: '适用于 Apple 芯片。安装到 ~/Applications，不需要 sudo，之后会自行更新。',
-    windows: '适用于 x86_64。只为当前用户安装，并加入开始菜单，之后会自行更新。',
+    windows: '适用于 x86_64 和 arm64。只为当前用户安装，并加入开始菜单，之后会自行更新。',
     linux: '适用于 x86_64。安装到 ~/.local/share，不需要 sudo，并加入应用菜单，之后会自行更新。',
   },
   sponsorText: '如果 Nex 对你有用，欢迎赞助我。', sponsorButton: '在 GitHub 上赞助',

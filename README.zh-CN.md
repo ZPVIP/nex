@@ -25,7 +25,7 @@ macOS（Apple 芯片）和 Linux（x86_64）：
 curl -fsSL https://huacnlee.github.io/nex/install.sh | sh
 ```
 
-Windows（x86_64），在 PowerShell 中运行：
+Windows（x86_64 和 arm64），在 PowerShell 中运行：
 
 ```powershell
 irm https://huacnlee.github.io/nex/install.ps1 | iex

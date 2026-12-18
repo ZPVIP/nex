@@ -39,7 +39,9 @@ if ($Version -eq 'latest') {
 }
 $Version = $Version -replace '^v', ''
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be a release version such as 0.1.0 or v0.1.0.' }
-$asset = 'nex-windows-x86_64.zip'
+# Windows on Arm gets its own build; everything else the x86_64 one.
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$asset = if ($arch -eq 'ARM64') { 'nex-windows-aarch64.zip' } else { 'nex-windows-x86_64.zip' }
 $base = "$repository/releases/download/v$Version"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('nex-install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null

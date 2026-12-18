@@ -293,12 +293,18 @@ export const settings = signal<Settings>(defaultSettings);
 let loaded = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+const kindOf = (v: unknown) => (Array.isArray(v) ? "array" : v === null ? "null" : typeof v);
+
+/** `over` on `base`, value by value. A value of another kind than the
+ * default's (a list for an object, a number for a name) is damage: the
+ * default stays. Where there is no default (a shortcut's override, a time
+ * not known yet) any value is taken. */
 function merge(base: any, over: any): any {
-  if (over === null || typeof over !== "object" || Array.isArray(over)) return over ?? base;
-  const out: any = Array.isArray(base) ? [...base] : { ...base };
-  for (const k of Object.keys(over)) {
-    out[k] = base && typeof base[k] === "object" && !Array.isArray(base[k]) && base[k] !== null ? merge(base[k], over[k]) : over[k];
-  }
+  if (base === undefined || base === null) return over;
+  if (kindOf(over) !== kindOf(base)) return base;
+  if (kindOf(base) !== "object") return over;
+  const out: any = { ...base };
+  for (const k of Object.keys(over)) out[k] = merge(base[k], over[k]);
   return out;
 }
 

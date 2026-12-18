@@ -5,6 +5,7 @@
 - ⌘W (Ctrl+Shift+W) with Settings or Diagnostics in front closes that window, instead of the pane in the main window behind it.
 - Ctrl+C interrupts programs on Windows: the session server no longer starts in a process group of its own,
   which kept Ctrl+C from every shell it started.
+- A saved setting of the wrong type no longer keeps Nex from starting: it keeps its default, and the others are read.
 - Copy, Paste and Select All (⌘C / ⌘V / ⌘A and the Edit menu) act on the focused text field in Settings, the Command Palette and the find bar, instead of the terminal behind them.
 - Selected rows in popovers and menus use white text on saturated accents (and Switch/Slider knobs stay white), and the terminal scrollbar can now be hovered, clicked, and dragged to scrub scrollback history.
 - Scrolling a terminal, dragging the edge between panes and moving through the Command Palette are smoother. A scrolled terminal moves the rows it has already drawn and draws only the new ones; panes tell their programs a new size once the drag rests; and an update from the server touches only the views of what changed.

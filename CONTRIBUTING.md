@@ -2,6 +2,19 @@
 
 Nex is a TSX app on [NSH](https://nsh.dev) with Rust of its own: a session server and a libghostty terminal view.
 
+## Design follows Rex
+
+Nex is a clone of [Rex](https://www.superlogical.com/rex). Its interaction design and UI design follow Rex on purpose:
+layout, spacing, colours, controls, tabs and their hover and close buttons, menus, shortcuts and how each of them
+behaves. Rex's screenshots and the specs in `docs/design` are the reference.
+
+We don't accept changes to Rex's design, even when they look like an improvement: a pull request that makes Nex look
+or behave differently from Rex will be closed. Welcome instead:
+
+- Fixes where Nex differs from Rex. Show the Rex screenshot, or the spec in `docs/design`, it should match.
+- Bug fixes and performance work that leave the design as it is.
+- Platform support Rex lacks (Windows, Linux), kept as close to Rex's look and feel as the platform allows.
+
 ## Layout
 
 ```text

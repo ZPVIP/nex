@@ -26,6 +26,7 @@ The tests you ran, and how to see the change by hand.
 ## Checklist
 
 - [ ] I have read [CONTRIBUTING](../CONTRIBUTING.md) and followed it.
+- [ ] The change keeps Rex's interaction and UI design (see [Design follows Rex](../CONTRIBUTING.md#design-follows-rex)).
 - [ ] Reviewed the changes, and confirmed AI-generated code (if any) is accurate.
 - [ ] `nsh check`, `nsh test` (with `NEX_HOME` and `NEX_NO_DAEMON` set), and `cargo test` in `crates/nex-core` and
       `ext/nex-native` pass.

@@ -11,7 +11,7 @@ test("Picking an icon saves it and checks it", async () => {
     platform: "windows",
     width: 1200,
     height: 720,
-    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 6, appIcon: "green-gray" }) },
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 7, appIcon: "green-black" }) },
   });
   await app.waitFor("id:toolbar-palette", { timeout: 20000 });
   await app.press("id:toolbar-palette");
@@ -21,13 +21,13 @@ test("Picking an icon saves it and checks it", async () => {
   await app.press("id:settings-nav-general");
   await app.waitFor("id:app-icon-picker", { timeout: 10000 });
 
-  // Green Black is the default; a saved Green Gray was the earlier one.
-  expect(app.count("id:app-icon-green-black")).toBe(1);
+  // Green Graphite is the default; a saved Green Black was the earlier one.
+  expect(app.count("id:app-icon-green-graphite")).toBe(1);
   expect(app.count("id:app-icon-picker")).toBe(1);
-  expect(app.accessibility("id:app-icon-green-black")?.checked).toBe("true");
+  expect(app.accessibility("id:app-icon-green-graphite")?.checked).toBe("true");
 
   await app.press("id:app-icon-blue-black");
   await app.waitUntil(() => app.accessibility("id:app-icon-blue-black")?.checked === "true", { timeout: 5000 });
-  expect(app.accessibility("id:app-icon-green-black")?.checked).toBe("false");
+  expect(app.accessibility("id:app-icon-green-graphite")?.checked).toBe("false");
   await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").appIcon === "blue-black", { timeout: 5000 });
 });

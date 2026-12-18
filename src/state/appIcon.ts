@@ -1,7 +1,7 @@
 // The app's icon, as Settings ▸ General ▸ App Icon picks it: one of the
 // variants in assets/icons (rendered to assets/icon/variants), applied while
 // the app runs (Nex.setAppIcon) and shown wherever Nex shows its mark. The
-// packaged app's own icon (nsh.json "icon") is the default, Green Black.
+// packaged app's own icon (nsh.json "icon") is the default, Green Graphite.
 
 import { effect, platform } from "nsh";
 import { Nex } from "nex-native";
@@ -51,8 +51,8 @@ export interface AppIconDef {
 }
 
 export const APP_ICONS: AppIconDef[] = [
-  { id: "green-black", label: "Green Black", image: greenBlack, dock: greenBlackMac },
   { id: "green-graphite", label: "Green Graphite", image: greenGraphite, dock: greenGraphiteMac },
+  { id: "green-black", label: "Green Black", image: greenBlack, dock: greenBlackMac },
   { id: "green-white", label: "Green White", image: greenWhite, dock: greenWhiteMac },
   { id: "blue-black", label: "Blue Black", image: blueBlack, dock: blueBlackMac },
   { id: "blue-graphite", label: "Blue Graphite", image: blueGraphite, dock: blueGraphiteMac },
@@ -68,7 +68,7 @@ export const APP_ICONS: AppIconDef[] = [
   { id: "amber-white", label: "Amber White", image: amberWhite, dock: amberWhiteMac },
 ];
 
-export const DEFAULT_APP_ICON = "green-black";
+export const DEFAULT_APP_ICON = "green-graphite";
 
 /** The ids of the earlier icons that are gone, as the closest of these. */
 const RENAMED: Record<string, string> = {

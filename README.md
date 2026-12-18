@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icons/nex-icon-green-black.svg" alt="Nex" width="128"></p>
+<p align="center"><img src="assets/icons/nex-icon-green-graphite.svg" alt="Nex" width="128"></p>
 
 <h1 align="center">Nex</h1>
 

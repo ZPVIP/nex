@@ -33,6 +33,13 @@ export function baseName(path: string): string {
   return parts[parts.length - 1] ?? s;
 }
 
+const SHELLS = /^-?(zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd)$/i;
+
+/** Whether `program` (a pane's foreground process) is a shell. */
+export function isShell(program: string): boolean {
+  return SHELLS.test(program);
+}
+
 /** A program title that is only the shell's own executable path is not informative. */
 function meaningful(p: PaneInfo): boolean {
   const t = p.title.trim();
@@ -69,14 +76,44 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
   return { main: p.program, detail: p.cwd ? shortPath(p.cwd) : "" };
 }
 
-export function tabTitleParts(tab: TabInfo): TitleParts {
-  if (tab.name) return { main: tab.name, detail: "" };
-  return paneTitleParts(paneInfo(tab.focused));
+/** A shell at its prompt, unnamed, in a known folder: its tab is named
+ * after that folder rather than the shell's own title. */
+function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
+  return !!p && !p.name && !!p.cwd && isShell(p.program);
 }
 
+/** A folder as a tab names it: its name, then the folder it is in
+ * ("nex" "~/work/"); the home folder and the root have no parent. */
+function folderTitleParts(cwd: string): TitleParts {
+  const path = shortPath(cwd) || cwd;
+  const name = baseName(cwd) || path;
+  return { main: name, detail: path.endsWith(name) ? path.slice(0, path.length - name.length) : "" };
+}
+
+/** What a pane names its tab: at a shell prompt its folder, else as the
+ * pane names itself (a program's title, with its folder beside it). */
+export function tabPaneTitleParts(p: PaneInfo | undefined): TitleParts {
+  return atPrompt(p) ? folderTitleParts(p.cwd) : paneTitleParts(p);
+}
+
+export function tabTitleParts(tab: TabInfo): TitleParts {
+  if (tab.name) return { main: tab.name, detail: "" };
+  return tabPaneTitleParts(paneInfo(tab.focused));
+}
+
+/** A tab's name: the one a person gave it, its folder at a shell prompt,
+ * else its pane's title. */
 export function tabTitle(tab: TabInfo): string {
   if (tab.name) return tab.name;
-  return paneTitle(paneInfo(tab.focused));
+  const p = paneInfo(tab.focused);
+  return atPrompt(p) ? baseName(p.cwd) : paneTitle(p);
+}
+
+/** A tab's tooltip: the folder's whole path at a shell prompt, else its
+ * name, so a title cut off at the tab's edge can still be read. */
+export function tabTooltip(tab: TabInfo): string {
+  const p = paneInfo(tab.focused);
+  return !tab.name && atPrompt(p) ? shortPath(p.cwd) || p.cwd : tabTitle(tab);
 }
 
 /** The most urgent activity among a tab's panes. */

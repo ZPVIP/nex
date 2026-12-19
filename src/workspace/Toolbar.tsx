@@ -19,7 +19,7 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
-import { tabProgress, tabTitle, tabTitleParts } from "./titles";
+import { tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { setSidebarVisible, sidebarOpen } from "./Sidebar";
 
@@ -108,6 +108,7 @@ function TabPill(props: { tab: TabInfo; index: number }) {
         // The glass draws its own edge: the border's point goes to the padding.
         ...(dropLit() ? dropLitStyle() : active() && glassOn() ? { ...selectedGlass(), borderWidth: 0, paddingLeft: 7, paddingRight: 5 } : {}),
       }}
+      tooltip={tabTooltip(props.tab)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       onPress={(e: any) => {

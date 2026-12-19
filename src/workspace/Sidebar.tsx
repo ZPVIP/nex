@@ -21,7 +21,7 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, StatusDot, TabIconStack } from "../ui";
-import { tabActivity, tabTitle, tabTitleParts } from "./titles";
+import { tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 
 /** The sidebar's default width, and how narrow and wide its edge drags it. */
@@ -174,6 +174,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r: any) => (el = r)}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
+      tooltip={tabTooltip(props.tab)}
       accessibilityState={{ selected: lit() }}
       class={`h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full ${fill()}`}
       style={

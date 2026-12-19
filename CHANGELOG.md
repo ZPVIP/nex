@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A tab at a shell prompt is named after its folder, with the folder it is in beside it in a muted tone (`nex ~/projects/`), instead of the shell's title; hovering the tab shows the whole path. A program running in front of the shell, such as vim or an agent, still names the tab with its own title as before, and a name given to the tab or its pane still wins.
 - Minimizing a window on Windows no longer resizes terminal panes to 2×1 cells and collapses their content into a narrow column when restored.
 - Program status reports use Rex's Program Status Protocol (OSC 7501): a program's root and child records (for example sub-agents and background commands) set the pane's activity, its latest brief shows in the Activity popover, and programs that ask whether the terminal supports the protocol get a reply.
 - Green Graphite is the app's icon unless you chose another: the green screen in a graphite case.

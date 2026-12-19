@@ -650,17 +650,21 @@ impl View_ {
                 *self.pressed_link.borrow_mut() = link;
             }
         }
-        if self.tracking() && !mods.shift {
-            self.drag.set(Some(DragKind::Report(mouse::Button::Left)));
-            self.last_cell.set(self.cell_at(e.position));
-            self.report(mouse::Action::Press, Some(mouse::Button::Left), &mods, e.position);
-            return;
-        }
         // The pane-drag modifier held: the pane moves, nothing is selected.
+        // Before the program's mouse: with the mouse tracked (Claude Code's
+        // full-screen view), the press would go to it and the pane stay put.
+        // (With Alt or Ctrl as the modifier, that click no longer reaches
+        // the program while there is more than one pane.)
         if self.pane_drag_held(&mods) {
             self.drag.set(Some(DragKind::Pane));
             self.pane_cursor.set(Cursor::Default);
             self.emit_pane_drag("start", e.page_position);
+            return;
+        }
+        if self.tracking() && !mods.shift {
+            self.drag.set(Some(DragKind::Report(mouse::Button::Left)));
+            self.last_cell.set(self.cell_at(e.position));
+            self.report(mouse::Action::Press, Some(mouse::Button::Left), &mods, e.position);
             return;
         }
         let (gx, gy) = self.gesture_position(e.position);

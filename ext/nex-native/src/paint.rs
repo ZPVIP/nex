@@ -232,8 +232,19 @@ pub struct CursorPaint {
 /// Search highlights on screen: (row, first col, last col, current).
 pub type Highlights = Vec<(u16, u16, u16, bool)>;
 
+/// Characters drawn as shapes rather than from a font: box drawing, block
+/// elements and the Powerline separators (prompts such as Starship put
+/// them between coloured segments, so they must fill the cell's full
+/// height and width to meet the backgrounds beside them).
 pub fn is_box(c: char) -> bool {
-    matches!(c as u32, 0x2500..=0x257F | 0x2580..=0x259F)
+    matches!(c as u32, 0x2500..=0x257F | 0x2580..=0x259F) || is_powerline(c)
+}
+
+/// The Powerline separators drawn as shapes: the solid and thin arrows
+/// (``), the half circles (``) and the solid triangles
+/// (``).
+pub fn is_powerline(c: char) -> bool {
+    matches!(c as u32, 0xE0B0..=0xE0B7 | 0xE0B8 | 0xE0BA | 0xE0BC | 0xE0BE)
 }
 
 fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -509,6 +520,9 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
             fg = sfg;
         }
     }
+    // A Powerline separator's colour is the background of the segment
+    // beside it, which neither contrast nor fading changes: it keeps it.
+    let shape_fg = fg;
     if !(theme.minimum_contrast <= 1.0) {
         let bg_eff = bg_opt.unwrap_or(ctx.default_bg);
         fg = ensure_contrast(fg, bg_eff, theme.minimum_contrast);
@@ -589,7 +603,8 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
         return;
     }
     if graphemes.len() == 1 && is_box(c) {
-        paint.boxes.push(BoxGlyph { col: x, c, color: fg });
+        let color = if is_powerline(c) { shape_fg } else { fg };
+        paint.boxes.push(BoxGlyph { col: x, c, color });
         return;
     }
     if graphemes.len() == 1 && c.is_ascii() {
@@ -663,6 +678,33 @@ mod tests {
         assert_eq!(f.changed[0].1.boxes.len(), 3);
         assert!(f.cursor.visible);
         assert_eq!((f.cursor.x, f.cursor.y), (3, 0));
+    }
+
+    #[test]
+    fn powerline_separators_are_shapes_and_icons_are_text() {
+        let mut e = Emulator::new(10, 2, 10);
+        // A Starship segment: icon, name, solid arrow, half circle.
+        e.feed("\u{F179}a\u{E0B0}\u{E0B4}".as_bytes());
+        let f = frame(&e);
+        let row0 = &f.changed[0].1;
+        let boxes: Vec<(u16, char)> = row0.boxes.iter().map(|b| (b.col, b.c)).collect();
+        assert_eq!(boxes, vec![(2, '\u{E0B0}'), (3, '\u{E0B4}')]);
+        let texts: Vec<(u16, &str)> = row0.texts.iter().map(|r| (r.col, r.text.as_str())).collect();
+        assert_eq!(texts, vec![(0, "\u{F179}"), (1, "a")]);
+    }
+
+    #[test]
+    fn a_faded_pane_keeps_powerline_separators_in_their_segments_colour() {
+        let mut e = Emulator::new(10, 2, 10);
+        e.feed("\x1b[31;44mx\x1b[34;49m\u{E0B0}\x1b[0m".as_bytes());
+        let mut theme = Theme::default();
+        theme.dim = 0.5;
+        let mut r = Renderer::new();
+        let f = r.frame(e.terminal(), &theme, &Vec::new(), true);
+        let row0 = &f.changed[0].1;
+        // The separator matches the blue background before it; the text fades.
+        assert_eq!(row0.boxes[0].color, row0.bgs[0].2);
+        assert_ne!(row0.texts[0].fg, Rgb::from(theme.palette.ansi[1]));
     }
 
     #[test]
@@ -1088,6 +1130,7 @@ mod reference {
                 fg = sfg;
             }
         }
+        let shape_fg = fg;
         let bg_eff = bg_opt.unwrap_or(default_bg);
         fg = ensure_contrast(fg, bg_eff, theme.minimum_contrast);
         if let Some(bg) = bg_opt {
@@ -1130,7 +1173,8 @@ mod reference {
             return;
         }
         if graphemes.len() == 1 && is_box(c) {
-            paint.boxes.push(BoxGlyph { col: x, c, color: fg });
+            let color = if is_powerline(c) { shape_fg } else { fg };
+            paint.boxes.push(BoxGlyph { col: x, c, color });
             return;
         }
         if graphemes.len() == 1 && c.is_ascii() {

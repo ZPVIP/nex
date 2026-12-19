@@ -18,3 +18,9 @@ Nex incorporates or supports the following third-party assets and components. Al
 
 - **Source**: https://lucide.dev
 - **License**: ISC License
+
+## Symbols Nerd Font Mono
+
+- **Files**: `assets/fonts/SymbolsNerdFontMono-Regular.ttf` (Nerd Fonts v3.5.1, Symbols Only)
+- **Source**: https://github.com/ryanoasis/nerd-fonts
+- **License**: MIT License; the icon sets inside keep their own licenses (MIT, CC BY 4.0, Apache 2.0, OFL 1.1), listed in `assets/fonts/SymbolsNerdFont-LICENSE.txt`

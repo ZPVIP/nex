@@ -324,6 +324,9 @@ fn draw_box(pen: &mut Pen, c: char, x: f32, cw: f32, lh: f32, color: Hsla, thin:
         let y1 = (lh * fy1).ceil();
         pen.rect(x0, y0, x1 - x0, y1 - y0)
     };
+    if crate::paint::is_powerline(c) {
+        return draw_powerline(pen, c, x, cw, lh, color, thin);
+    }
     match c {
         '▀' => return full(pen, 0.0, 0.0, 1.0, 0.5),
         '▁' => return full(pen, 0.0, 7.0 / 8.0, 1.0, 1.0),
@@ -440,6 +443,50 @@ fn draw_box(pen: &mut Pen, c: char, x: f32, cw: f32, lh: f32, color: Hsla, thin:
             r(pen, cx - (t / 2.0).floor(), from, t, to - from);
         }
     }
+}
+
+/// A Powerline separator filling its cell: from the left edge to the
+/// right one and from the row's top to its bottom, so it meets the
+/// segments' backgrounds on both sides without a seam.
+fn draw_powerline(pen: &mut Pen, c: char, x: f32, cw: f32, lh: f32, color: Hsla, thin: f32) {
+    // Snapped as the backgrounds are, so the edges meet them exactly.
+    let (l, r, mid) = (x.floor(), (x + cw).ceil(), lh / 2.0);
+    let cw = r - l;
+    // A half circle is drawn as a half ellipse: two quarter curves.
+    let k = 0.5523;
+    pen.with(|p| {
+        let p = p.begin_path();
+        match c {
+            // Solid arrows.
+            '\u{E0B0}' => p.move_to(px(l), px(0.0)).line_to(px(r), px(mid)).line_to(px(l), px(lh)).close_path().fill_color(color).fill(),
+            '\u{E0B2}' => p.move_to(px(r), px(0.0)).line_to(px(l), px(mid)).line_to(px(r), px(lh)).close_path().fill_color(color).fill(),
+            // Thin arrows.
+            '\u{E0B1}' => p.move_to(px(l), px(0.0)).line_to(px(r - thin / 2.0), px(mid)).line_to(px(l), px(lh)).stroke_color(color).line_width(px(thin)).stroke(),
+            '\u{E0B3}' => p.move_to(px(r), px(0.0)).line_to(px(l + thin / 2.0), px(mid)).line_to(px(r), px(lh)).stroke_color(color).line_width(px(thin)).stroke(),
+            // Half circles, solid and outlined.
+            '\u{E0B4}' | '\u{E0B5}' => {
+                let p = p
+                    .move_to(px(l), px(0.0))
+                    .bezier_curve_to(point(px(l + cw * k), px(0.0)), point(px(r), px(mid - mid * k)), point(px(r), px(mid)))
+                    .bezier_curve_to(point(px(r), px(mid + mid * k)), point(px(l + cw * k), px(lh)), point(px(l), px(lh)));
+                if c == '\u{E0B4}' { p.close_path().fill_color(color).fill() } else { p.stroke_color(color).line_width(px(thin)).stroke() }
+            }
+            '\u{E0B6}' | '\u{E0B7}' => {
+                let p = p
+                    .move_to(px(r), px(0.0))
+                    .bezier_curve_to(point(px(r - cw * k), px(0.0)), point(px(l), px(mid - mid * k)), point(px(l), px(mid)))
+                    .bezier_curve_to(point(px(l), px(mid + mid * k)), point(px(r - cw * k), px(lh)), point(px(r), px(lh)));
+                if c == '\u{E0B6}' { p.close_path().fill_color(color).fill() } else { p.stroke_color(color).line_width(px(thin)).stroke() }
+            }
+            // Solid triangles, named by the corner they fill.
+            '\u{E0B8}' => p.move_to(px(l), px(0.0)).line_to(px(r), px(lh)).line_to(px(l), px(lh)).close_path().fill_color(color).fill(),
+            '\u{E0BA}' => p.move_to(px(r), px(0.0)).line_to(px(r), px(lh)).line_to(px(l), px(lh)).close_path().fill_color(color).fill(),
+            '\u{E0BC}' => p.move_to(px(l), px(0.0)).line_to(px(r), px(0.0)).line_to(px(l), px(lh)).close_path().fill_color(color).fill(),
+            _ => p.move_to(px(l), px(0.0)).line_to(px(r), px(0.0)).line_to(px(r), px(lh)).close_path().fill_color(color).fill(),
+        }
+    });
+    // The path set its own fill: the pen's cached one is stale.
+    pen.fill = None;
 }
 
 #[cfg(test)]

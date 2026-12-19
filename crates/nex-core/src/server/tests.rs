@@ -368,13 +368,13 @@ fn protocol_4_clients_get_the_model_without_floats() {
     let stream = TcpStream::connect(h.address()).unwrap();
     let mut w = BufWriter::new(stream.try_clone().unwrap());
     let mut r = BufReader::new(stream);
-    write_frame(&mut w, &ClientMsg::Hello { protocol: LEGACY_PROTOCOL, token: "t".into(), client_name: "old".into() }).unwrap();
+    write_frame(&mut w, &ClientMsg::Hello { protocol: 4, token: "t".into(), client_name: "old".into() }).unwrap();
     let Some(ServerMsg::Welcome { .. }) = read_frame::<_, ServerMsg>(&mut r).unwrap() else { panic!("not welcomed") };
     let bytes = read_frame_bytes(&mut r).unwrap().unwrap();
-    // Decoded as protocol 5 it fails; as 4 it reads, the float left out and
+    // Decoded as protocol 6 it fails; as 4 it reads, the float left out and
     // focus on the tiled pane.
     assert!(postcard::from_bytes::<ServerMsg>(&bytes).is_err());
-    let ServerMsg::Model(m) = legacy::decode(&bytes).unwrap() else { panic!() };
+    let ServerMsg::Model(m) = legacy::decode(&bytes, 4).unwrap() else { panic!() };
     let tab = &m.session(sid).unwrap().tabs[0];
     assert_eq!(tab.layout, Layout::Pane(tiled));
     assert_eq!(tab.focused, tiled);
@@ -389,10 +389,145 @@ fn protocol_4_clients_get_the_model_without_floats() {
         }
     })
     .unwrap();
-    assert!(!c.legacy);
+    assert_eq!(c.protocol, PROTOCOL_VERSION);
     wait_for(&rx2, "model with floats", |m| match m {
         ServerMsg::Model(model) => model.session(sid).filter(|s| s.tabs[0].floats.len() == 1).map(|_| ()),
         _ => None,
     });
     h.shutdown();
+}
+
+/// Waits for a model that `f` accepts.
+fn model_where(rx: &Receiver<ServerMsg>, what: &str, f: impl Fn(&Model) -> bool) -> Model {
+    wait_for(rx, what, |m| match m {
+        ServerMsg::Model(model) if f(model) => Some(model.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn hidden_panes_keep_running_and_dock_back() {
+    let h = server();
+    let (a, rx) = connect(&h);
+    let id = a.request(Request::CreateSession { name: None, cwd: None, command: None });
+    let Reply::Session(sid, tid, first) = reply(&rx, id) else { panic!() };
+
+    // Rex's session.new_block: a pane in no tab.
+    let id = a.request(Request::NewHiddenPane { session: sid, cwd: None, command: None });
+    let Reply::Pane(editor) = reply(&rx, id) else { panic!() };
+    let m = model_where(&rx, "the hidden pane", |m| m.session(sid).is_some_and(|s| s.hidden == [editor]));
+    assert!(!m.session(sid).unwrap().tabs[0].holds(editor));
+    assert!(m.pane(editor).is_some());
+
+    // The tab's only tiled pane cannot hide.
+    let id = a.request(Request::HidePane { pane: first });
+    assert!(matches!(reply(&rx, id), Reply::Error(_)));
+
+    // It docks beside the first pane, which then hides (rextree's swap).
+    let id = a.request(Request::DockPane { pane: editor, target: first, direction: SplitDirection::Right });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    let id = a.request(Request::HidePane { pane: first });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    let m = model_where(&rx, "the first pane hidden", |m| m.session(sid).is_some_and(|s| s.hidden == [first]));
+    let tab = m.tab(tid).unwrap().1;
+    assert_eq!(tab.layout, Layout::Pane(editor));
+    assert_eq!(tab.focused, editor);
+    // It keeps running.
+    assert!(m.pane(first).is_some_and(|p| p.exited.is_none()));
+
+    // And comes back; hiding twice is no error.
+    let id = a.request(Request::DockPane { pane: first, target: editor, direction: SplitDirection::Right });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    let id = a.request(Request::HidePane { pane: editor });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    let id = a.request(Request::HidePane { pane: editor });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    let m = model_where(&rx, "the editor hidden", |m| m.session(sid).is_some_and(|s| s.hidden == [editor]));
+    assert_eq!(m.tab(tid).unwrap().1.layout, Layout::Pane(first));
+    assert_eq!(m.tab(tid).unwrap().1.focused, first);
+
+    // Closing a hidden pane stops it; closing the session stops its hidden ones.
+    let id = a.request(Request::ClosePane { pane: editor });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    model_where(&rx, "the hidden pane closed", |m| m.pane(editor).is_none() && m.session(sid).is_some_and(|s| s.hidden.is_empty()));
+    let id = a.request(Request::NewHiddenPane { session: sid, cwd: None, command: None });
+    let Reply::Pane(other) = reply(&rx, id) else { panic!() };
+    let id = a.request(Request::CloseSession { session: sid });
+    assert_eq!(reply(&rx, id), Reply::Ok);
+    model_where(&rx, "the session's hidden pane closed", |m| m.session(sid).is_none() && m.pane(other).is_none());
+    h.shutdown();
+}
+
+#[test]
+fn protocol_5_clients_get_the_model_without_hidden_panes() {
+    let h = server();
+    let (a, rx) = connect(&h);
+    let id = a.request(Request::CreateSession { name: None, cwd: None, command: None });
+    let Reply::Session(sid, tid, _) = reply(&rx, id) else { panic!() };
+    let id = a.request(Request::NewFloat { tab: tid, bounds: [0.1, 0.1, 0.5, 0.5], cwd: None, command: None });
+    let Reply::Pane(float) = reply(&rx, id) else { panic!() };
+    let id = a.request(Request::NewHiddenPane { session: sid, cwd: None, command: None });
+    let Reply::Pane(_) = reply(&rx, id) else { panic!() };
+
+    // An app of protocol 5 (floats, no hidden panes) still reads it.
+    let stream = TcpStream::connect(h.address()).unwrap();
+    let mut w = BufWriter::new(stream.try_clone().unwrap());
+    let mut r = BufReader::new(stream);
+    write_frame(&mut w, &ClientMsg::Hello { protocol: 5, token: "t".into(), client_name: "old".into() }).unwrap();
+    let Some(ServerMsg::Welcome { .. }) = read_frame::<_, ServerMsg>(&mut r).unwrap() else { panic!("not welcomed") };
+    let bytes = read_frame_bytes(&mut r).unwrap().unwrap();
+    let ServerMsg::Model(m) = legacy::decode(&bytes, 5).unwrap() else { panic!() };
+    let s = m.session(sid).unwrap();
+    assert_eq!(s.tabs[0].floats.len(), 1);
+    assert_eq!(s.tabs[0].floats[0].pane, float);
+    assert!(s.hidden.is_empty());
+
+    h.shutdown();
+}
+
+#[test]
+fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
+    // A server of protocol 5: refuses 6, then welcomes 5 with its model.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let old = thread::spawn(move || {
+        let mut tried = Vec::new();
+        for stream in listener.incoming().take(2) {
+            let stream = stream.unwrap();
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let mut w = BufWriter::new(stream);
+            let Some(ClientMsg::Hello { protocol, .. }) = read_frame::<_, ClientMsg>(&mut r).unwrap() else { panic!() };
+            tried.push(protocol);
+            if protocol != 5 {
+                write_frame(&mut w, &ServerMsg::Rejected { reason: format!("Protocol {protocol} is not supported; the server speaks 5.") }).unwrap();
+                continue;
+            }
+            write_frame(&mut w, &ServerMsg::Welcome { client: 1, info: ServerInfo::default() }).unwrap();
+            let tab = TabInfo::new(2, 3);
+            let model = Model {
+                version: 1,
+                sessions: vec![SessionInfo { id: 1, name: "s".into(), tabs: vec![tab], active_tab: 2, created_at: 0, last_active_at: 0, hidden: Vec::new() }],
+                panes: Vec::new(),
+            };
+            w.write_all(&legacy::model_frame(&model, 5).unwrap()).unwrap();
+            w.flush().unwrap();
+            thread::sleep(Duration::from_millis(500));
+        }
+        tried
+    });
+    let (tx, rx) = channel();
+    let c = Connection::connect(&address, "t", "new", move |ev| {
+        if let ClientEvent::Message(m) = ev {
+            let _ = tx.send(m);
+        }
+    })
+    .unwrap();
+    assert_eq!(c.protocol, 5);
+    let m = wait_for(&rx, "the old server's model", |m| match m {
+        ServerMsg::Model(model) => Some(model.clone()),
+        _ => None,
+    });
+    assert_eq!(m.session(1).unwrap().tabs[0].layout, Layout::Pane(3));
+    assert!(m.session(1).unwrap().hidden.is_empty());
+    assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 5]);
 }

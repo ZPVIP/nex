@@ -185,8 +185,9 @@ struct Client {
     #[allow(dead_code)]
     name: String,
     tx: FrameTx,
-    /// Speaks protocol 4: its model goes without floats.
-    legacy: bool,
+    /// The protocol it speaks; an older one gets the model without what
+    /// that protocol lacks (see [`crate::proto::legacy`]).
+    protocol: u32,
 }
 
 /// What a pane's emulator thread is asked to do. The thread owns the
@@ -237,6 +238,8 @@ struct Session {
     active_tab: TabId,
     created_at: u64,
     last_active_at: u64,
+    /// Running panes in none of its tabs (Rex's detached blocks).
+    hidden: Vec<PaneId>,
 }
 
 pub struct State {
@@ -292,6 +295,7 @@ impl State {
                     active_tab: s.active_tab,
                     created_at: s.created_at,
                     last_active_at: s.last_active_at,
+                    hidden: s.hidden.clone(),
                 })
                 .collect(),
             panes,
@@ -341,10 +345,12 @@ impl State {
         self.version += 1;
         let model = self.model();
         let frame = encode(&ServerMsg::Model(model.clone()));
-        let mut legacy: Option<Frame> = None;
+        let mut legacy: HashMap<u32, Frame> = HashMap::new();
         for c in self.clients.values() {
-            if c.legacy {
-                let f = legacy.get_or_insert_with(|| Arc::new(crate::proto::legacy::model_frame(&model).unwrap_or_default()));
+            if c.protocol != PROTOCOL_VERSION {
+                let f = legacy
+                    .entry(c.protocol)
+                    .or_insert_with(|| Arc::new(crate::proto::legacy::model_frame(&model, c.protocol).unwrap_or_default()));
                 c.tx.send(f.clone());
             } else {
                 c.tx.send(frame.clone());
@@ -498,6 +504,7 @@ impl State {
             active_tab: tid,
             created_at: now_secs(),
             last_active_at: now_secs(),
+            hidden: Vec::new(),
         });
         self.touch();
         Ok((sid, tid, pane))
@@ -527,6 +534,24 @@ impl State {
     /// Removes a pane from its tab (closing the tab, and the session with
     /// its last tab) and stops its program.
     fn close_pane(&mut self, pane: PaneId) {
+        self.unlink(pane);
+        for s in &mut self.sessions {
+            s.hidden.retain(|p| *p != pane);
+        }
+        if let Some(mut p) = self.panes.remove(&pane) {
+            let _ = p.killer.kill();
+        }
+        self.touch();
+    }
+
+    /// The session a hidden pane is in.
+    fn hidden_session(&self, pane: PaneId) -> Option<usize> {
+        self.sessions.iter().position(|s| s.hidden.contains(&pane))
+    }
+
+    /// Takes a pane out of its tab, closing the tab (and the session with
+    /// its last tab) when it was the tab's last pane. The pane runs on.
+    fn unlink(&mut self, pane: PaneId) {
         if let Some((si, ti)) = self.find_pane_tab(pane) {
             let back = self.last_tiled.get(&self.sessions[si].tabs[ti].id).copied();
             let tab = &mut self.sessions[si].tabs[ti];
@@ -554,10 +579,6 @@ impl State {
                 self.remove_tab(si, ti);
             }
         }
-        if let Some(mut p) = self.panes.remove(&pane) {
-            let _ = p.killer.kill();
-        }
-        self.touch();
     }
 
     /// Removes a tab, stopping its floating panes (its tiled ones are the
@@ -573,7 +594,13 @@ impl State {
         }
         let s = &mut self.sessions[si];
         if s.tabs.is_empty() {
-            self.sessions.remove(si);
+            // Its hidden panes go with it.
+            let s = self.sessions.remove(si);
+            for p in s.hidden {
+                if let Some(mut pane) = self.panes.remove(&p) {
+                    let _ = pane.killer.kill();
+                }
+            }
         } else if s.active_tab == removed.id {
             s.active_tab = s.tabs[ti.min(s.tabs.len() - 1)].id;
         }
@@ -596,7 +623,7 @@ impl State {
         let si = self.sessions.iter().position(|s| s.id == session).ok_or("no such session")?;
         let s = self.sessions.remove(si);
         for t in s.tabs {
-            for p in t.panes() {
+            for p in t.panes().into_iter().chain(s.hidden.iter().copied()) {
                 if let Some(mut pane) = self.panes.remove(&p) {
                     let _ = pane.killer.kill();
                 }
@@ -844,6 +871,53 @@ impl State {
                 } else {
                     self.focus(pane);
                 }
+                Reply::Ok
+            }
+            Request::DockPane { pane, target, direction } if self.hidden_session(pane).is_some() => {
+                // A hidden pane comes back as a new split beside the target.
+                let (si, ti) = self.find_pane_tab(target).ok_or("no such pane")?;
+                if !self.sessions[si].tabs[ti].layout.contains(target) {
+                    return Err("a hidden pane docks beside a tiled pane".into());
+                }
+                let aspect = self
+                    .panes
+                    .get(&target)
+                    .map(|p| (p.info.cols as f32 * 0.5) / (p.info.rows.max(1) as f32))
+                    .unwrap_or(1.0);
+                for s in &mut self.sessions {
+                    s.hidden.retain(|p| *p != pane);
+                }
+                let tab = &mut self.sessions[si].tabs[ti];
+                layout::split(&mut tab.layout, target, pane, direction, 0.5, aspect);
+                tab.zoomed = None;
+                self.focus(pane);
+                Reply::Ok
+            }
+            Request::NewHiddenPane { session, cwd, command } => {
+                let s = self.sessions.iter().find(|s| s.id == session).ok_or("no such session")?;
+                let focused = s.tabs.iter().find(|t| t.id == s.active_tab).map(|t| t.focused);
+                let cwd = cwd.or_else(|| focused.and_then(|p| self.pane_cwd(p)));
+                let pane = self.spawn_pane(cwd, command)?;
+                self.session_mut(session).ok_or("no such session")?.hidden.push(pane);
+                self.touch();
+                Reply::Pane(pane)
+            }
+            Request::HidePane { pane } => {
+                if self.hidden_session(pane).is_some() {
+                    return Ok(Reply::Ok);
+                }
+                let (si, ti) = self.find_pane_tab(pane).ok_or("no such pane")?;
+                let tab = &self.sessions[si].tabs[ti];
+                if tab.float(pane).is_none() && tab.layout.panes().len() == 1 {
+                    return Err("the tab's last tiled pane cannot be hidden".into());
+                }
+                let tab_id = tab.id;
+                if self.last_tiled.get(&tab_id) == Some(&pane) {
+                    self.last_tiled.remove(&tab_id);
+                }
+                self.unlink(pane);
+                self.sessions[si].hidden.push(pane);
+                self.touch();
                 Reply::Ok
             }
             Request::DockPane { pane, target, direction } => {
@@ -1678,8 +1752,8 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
             return;
         }
     }
-    let legacy = protocol == LEGACY_PROTOCOL;
-    if protocol != PROTOCOL_VERSION && !legacy {
+    let legacy = protocol != PROTOCOL_VERSION;
+    if legacy && !LEGACY_PROTOCOLS.contains(&protocol) {
         reject(&mut writer, &format!("Protocol {protocol} is not supported; the server speaks {PROTOCOL_VERSION}."));
         return;
     }
@@ -1687,12 +1761,12 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
     let client = {
         let mut st = state.lock();
         let id = st.id();
-        st.clients.insert(id, Client { name: client_name, tx: FrameTx::Unbounded(tx.clone()), legacy });
+        st.clients.insert(id, Client { name: client_name, tx: FrameTx::Unbounded(tx.clone()), protocol });
         let mut info = st.info.clone();
         info.clients = st.clients.len() as u32;
         let _ = tx.send(encode(&ServerMsg::Welcome { client: id, info }));
         let model = if legacy {
-            Arc::new(crate::proto::legacy::model_frame(&st.model()).unwrap_or_default())
+            Arc::new(crate::proto::legacy::model_frame(&st.model(), protocol).unwrap_or_default())
         } else {
             encode(&ServerMsg::Model(st.model()))
         };

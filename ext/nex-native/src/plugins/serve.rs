@@ -205,6 +205,8 @@ fn call_kind(method: &str) -> Option<&'static str> {
         "session.set_layer_state" => "set_layer_state",
         "session.close_layer" => "close_layer",
         "session.move_block" => "move_block",
+        "session.new_block" => "new_block",
+        "session.detach_block" => "detach_block",
         "session.create" => "session_create",
         "session.close_window" => "close_window",
         "session.select" => "select",

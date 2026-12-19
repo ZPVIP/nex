@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
-/// The protocol before floating panes. A server still speaks it to older
-/// apps, and an app to an older server still running its sessions: the
-/// model then goes without floats.
-pub const LEGACY_PROTOCOL: u32 = 4;
+/// The protocols before this one, newest first. A server still speaks them
+/// to older apps, and an app to an older server still running its
+/// sessions: 5 has no hidden panes, 4 no floating panes either.
+pub const LEGACY_PROTOCOLS: [u32; 2] = [5, 4];
 
 /// The largest frame either side accepts (a snapshot of a full scrollback
 /// fits well under this).
@@ -228,6 +228,9 @@ pub struct SessionInfo {
     pub created_at: u64,
     /// Unix seconds of the last input or focus change.
     pub last_active_at: u64,
+    /// Panes taken out of the session's tabs that keep running (Rex's
+    /// detached blocks), until docked beside a pane again or closed.
+    pub hidden: Vec<PaneId>,
 }
 
 /// Everything a client draws its chrome from.
@@ -367,6 +370,16 @@ pub enum Request {
     FloatPane { pane: PaneId, bounds: Option<[f32; 4]> },
     /// Hides a floating pane, or shows and focuses it again.
     MinimizeFloat { pane: PaneId, minimized: bool },
+    /// Starts a pane in `session` that is in none of its tabs (a hidden
+    /// pane, Rex's `session.new_block`); `DockPane` places it.
+    NewHiddenPane {
+        session: SessionId,
+        cwd: Option<String>,
+        command: Option<Vec<String>>,
+    },
+    /// Takes a pane out of its tab; it keeps running, hidden in its
+    /// session, until docked again (Rex's `session.detach_block`).
+    HidePane { pane: PaneId },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -451,13 +464,15 @@ pub enum ServerMsg {
     Pong { nonce: u64 },
 }
 
-/// The model as protocol 4 has it: tabs without floats. Only
-/// [`ServerMsg::Model`] differs between 4 and 5.
+/// The model as older protocols have it: 5 without hidden panes, 4
+/// without floating panes either. Only [`ServerMsg::Model`] differs
+/// between them and this one.
 pub mod legacy {
     use super::*;
 
+    /// A protocol 4 tab: no floats.
     #[derive(Serialize, Deserialize)]
-    struct Tab {
+    struct Tab4 {
         id: TabId,
         name: Option<String>,
         layout: Layout,
@@ -466,86 +481,101 @@ pub mod legacy {
         muted: bool,
     }
 
+    /// A session as protocols 4 (`T` = [`Tab4`]) and 5 (`T` = [`TabInfo`])
+    /// have it: no hidden panes.
     #[derive(Serialize, Deserialize)]
-    struct Session {
+    struct Session<T> {
         id: SessionId,
         name: String,
-        tabs: Vec<Tab>,
+        tabs: Vec<T>,
         active_tab: TabId,
         created_at: u64,
         last_active_at: u64,
     }
 
     #[derive(Serialize, Deserialize)]
-    struct Model {
+    struct Model<T> {
         version: u64,
-        sessions: Vec<Session>,
+        sessions: Vec<Session<T>>,
         panes: Vec<PaneInfo>,
     }
 
     /// `ServerMsg::Model` keeps its variant number (3).
     #[derive(Serialize, Deserialize)]
-    enum Msg {
+    enum Msg<T> {
         Welcome,
         Rejected,
         Reply,
-        Model(Model),
+        Model(Model<T>),
     }
 
-    /// `ServerMsg::Model(model)` as a protocol 4 frame. A focused float
-    /// reads as its tab's first pane.
-    pub fn model_frame(model: &super::Model) -> io::Result<Vec<u8>> {
+    fn old_model<T>(model: &super::Model, tab: impl Fn(&TabInfo) -> T) -> Model<T> {
         let sessions = model
             .sessions
             .iter()
             .map(|s| Session {
                 id: s.id,
                 name: s.name.clone(),
-                tabs: s
-                    .tabs
-                    .iter()
-                    .map(|t| Tab {
-                        id: t.id,
-                        name: t.name.clone(),
-                        layout: t.layout.clone(),
-                        focused: if t.layout.contains(t.focused) { t.focused } else { t.layout.panes()[0] },
-                        zoomed: t.zoomed,
-                        muted: t.muted,
-                    })
-                    .collect(),
+                tabs: s.tabs.iter().map(&tab).collect(),
                 active_tab: s.active_tab,
                 created_at: s.created_at,
                 last_active_at: s.last_active_at,
             })
             .collect();
-        encode_frame(&Msg::Model(Model { version: model.version, sessions, panes: model.panes.clone() }), 0)
+        Model { version: model.version, sessions, panes: model.panes.clone() }
     }
 
-    /// A protocol 4 frame's message: its model gains empty floats.
-    pub fn decode(buf: &[u8]) -> io::Result<ServerMsg> {
-        if buf.first() != Some(&3) {
-            return postcard::from_bytes(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
-        }
-        let Msg::Model(m) = postcard::from_bytes(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))? else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a model"));
-        };
+    fn new_model<T>(m: Model<T>, tab: impl Fn(T) -> TabInfo) -> super::Model {
         let sessions = m
             .sessions
             .into_iter()
             .map(|s| SessionInfo {
                 id: s.id,
                 name: s.name,
-                tabs: s
-                    .tabs
-                    .into_iter()
-                    .map(|t| TabInfo { id: t.id, name: t.name, layout: t.layout, focused: t.focused, zoomed: t.zoomed, muted: t.muted, floats: Vec::new() })
-                    .collect(),
+                tabs: s.tabs.into_iter().map(&tab).collect(),
                 active_tab: s.active_tab,
                 created_at: s.created_at,
                 last_active_at: s.last_active_at,
+                hidden: Vec::new(),
             })
             .collect();
-        Ok(ServerMsg::Model(super::Model { version: m.version, sessions, panes: m.panes }))
+        super::Model { version: m.version, sessions, panes: m.panes }
+    }
+
+    /// `ServerMsg::Model(model)` as a frame of `protocol` (4 or 5). Hidden
+    /// panes are left out; in protocol 4 a focused float reads as its
+    /// tab's first pane.
+    pub fn model_frame(model: &super::Model, protocol: u32) -> io::Result<Vec<u8>> {
+        if protocol == 5 {
+            return encode_frame(&Msg::Model(old_model(model, TabInfo::clone)), 0);
+        }
+        let m = old_model(model, |t| Tab4 {
+            id: t.id,
+            name: t.name.clone(),
+            layout: t.layout.clone(),
+            focused: if t.layout.contains(t.focused) { t.focused } else { t.layout.panes()[0] },
+            zoomed: t.zoomed,
+            muted: t.muted,
+        });
+        encode_frame(&Msg::Model(m), 0)
+    }
+
+    /// A frame's message in `protocol` (4 or 5): its model gains no
+    /// hidden panes (and in 4, empty floats).
+    pub fn decode(buf: &[u8], protocol: u32) -> io::Result<ServerMsg> {
+        let bad = |e: postcard::Error| io::Error::new(io::ErrorKind::InvalidData, e);
+        if buf.first() != Some(&3) {
+            return postcard::from_bytes(buf).map_err(bad);
+        }
+        let not_model = || io::Error::new(io::ErrorKind::InvalidData, "not a model");
+        let model = if protocol == 5 {
+            let Msg::Model(m) = postcard::from_bytes::<Msg<TabInfo>>(buf).map_err(bad)? else { return Err(not_model()) };
+            new_model(m, |t| t)
+        } else {
+            let Msg::Model(m) = postcard::from_bytes::<Msg<Tab4>>(buf).map_err(bad)? else { return Err(not_model()) };
+            new_model(m, |t| TabInfo { id: t.id, name: t.name, layout: t.layout, focused: t.focused, zoomed: t.zoomed, muted: t.muted, floats: Vec::new() })
+        };
+        Ok(ServerMsg::Model(model))
     }
 }
 

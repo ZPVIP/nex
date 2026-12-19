@@ -948,7 +948,7 @@ mod catalog_tests {
         ]);
         lua.load(r#"assert(rex.session.close_layer{ layer_id = 5 })
                     assert(assert(rex.session.float_block{ block_id = 4 }).layer_id == "4")
-                    local ok, err = rex.session.detach_block{ block_id = 4 }
+                    local ok, err = rex.session.swap_blocks{ block_id = 4 }
                     assert(ok == nil and err:find("does not support"))"#)
             .exec()
             .unwrap();

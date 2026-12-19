@@ -54,6 +54,8 @@ export interface SessionInfo {
   active_tab: number;
   created_at: number;
   last_active_at: number;
+  /** Panes in none of its tabs that keep running (Rex's detached blocks). */
+  hidden: number[];
 }
 
 export interface Model {

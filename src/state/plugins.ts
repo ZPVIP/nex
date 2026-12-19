@@ -309,22 +309,29 @@ function block(layout: any): any {
 // layer per floating pane, whose layer ID is the pane's.
 const tiledLayer = (tab: number) => `tiled-${tab}`;
 
-function blockEntry(sessionId: number, t: TabInfo, p: number, layer: string | number) {
+/** A block's entry; a pane hidden from its session's tabs (`t` null) is
+ * Rex's detached block: in no window, still running. */
+function blockEntry(sessionId: number, t: TabInfo | null, p: number, layer: string | number | null) {
   const info = paneInfo(p);
   return {
     block_id: p,
-    window_id: t.id,
+    window_id: t?.id ?? null,
     layer_id: layer,
     session_id: sessionId,
     label: info?.name ?? null,
     title: info?.title ?? "",
-    focused: t.focused === p,
-    placed: true,
-    // Rex's terminal; every Nex pane is one, in its tab.
+    focused: t?.focused === p,
+    placed: t != null,
+    // Rex's terminal; every Nex pane is one.
     creator_name: "com.superlogical.terminal",
-    placement: "placed",
+    placement: t ? "placed" : "detached",
     owner: null,
   };
+}
+
+/** The session a pane is in: by its tab, or hidden in it. */
+function sessionOfPane(pane: number) {
+  return tabOfPane(pane)?.session ?? model().sessions.find((s) => (s.hidden ?? []).includes(pane));
 }
 
 /** A path a plugin gave for a pane: `~` is the home folder, a relative
@@ -354,6 +361,7 @@ function blocks(sessionId: number | null) {
       for (const p of layoutPanes(t.layout)) out.push(blockEntry(s.id, t, p, tiledLayer(t.id)));
       for (const f of t.floats ?? []) out.push(blockEntry(s.id, t, f.pane, f.pane));
     }
+    for (const p of s.hidden ?? []) out.push(blockEntry(s.id, null, p, null));
   }
   return out;
 }
@@ -465,7 +473,8 @@ async function answer(id: number, kind: string, params: any) {
         // The session of the block named (`rex api call -s B`), else this one.
         const block = num(params.block_id ?? params.scope);
         const where = block != null ? tabOfPane(block) : undefined;
-        const v = view(num(params.session_id) ?? where?.session.id ?? null);
+        const session = block != null ? sessionOfPane(block) : undefined;
+        const v = view(num(params.session_id) ?? session?.id ?? null);
         return v ? reply(id, { ...v, window_id: where?.tab.id ?? v.active_window_id }) : fail(id, "there is no such session");
       }
       case "new_layer": {
@@ -505,6 +514,26 @@ async function answer(id: number, kind: string, params: any) {
         const direction: SplitDirection = vertical ? (before ? "Up" : "Down") : before ? "Left" : "Right";
         const r = (await Nex.request({ DockPane: { pane: num(params.block_id), target: num(params.anchor_block_id ?? params.anchor_id), direction } })) as any;
         if (r?.Error) return fail(id, r.Error);
+        return reply(id, {});
+      }
+      case "new_block": {
+        // A pane in no window yet (Rex's new block), placed by move_block.
+        const scope = num(params.scope);
+        const session = num(params.session_id) ?? (scope != null ? sessionOfPane(scope)?.id : null) ?? currentSession()?.id;
+        if (session == null) return fail(id, "there is no session");
+        const layout = block(params);
+        const r = (await Nex.request({ NewHiddenPane: { session, cwd: layout.options?.cwd ?? null, command: null } })) as { Pane?: number };
+        if (r?.Pane == null) return fail(id, "could not start the block");
+        if (layout.label) await A.renamePane(r.Pane, String(layout.label));
+        // As in Rex, a block given a program ends with it: the shell exits
+        // after the typed command.
+        const input = typedInput(params);
+        const program = Array.isArray(layout.options?.command) && layout.options.command.length > 0;
+        if (input) Nex.sendText(r.Pane, program ? `${input.trimEnd()}; exit\n` : input);
+        return reply(id, { block_id: r.Pane });
+      }
+      case "detach_block": {
+        await Nex.request({ HidePane: { pane: num(params.block_id) } });
         return reply(id, {});
       }
       case "list_blocks":

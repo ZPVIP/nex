@@ -656,7 +656,7 @@ fn run_data_connection<S: RexStream>(rt: Arc<Runtime>, reader: &mut BufReader<S>
             return;
         }
         let cid = st.id();
-        st.clients.insert(cid, Client { name: "rex-data".into(), tx: FrameTx::Bounded(frame_tx, overflow.clone()), legacy: false });
+        st.clients.insert(cid, Client { name: "rex-data".into(), tx: FrameTx::Bounded(frame_tx, overflow.clone()), protocol: PROTOCOL_VERSION });
         st.attach(cid, ticket.block);
         cid
     };
@@ -1830,6 +1830,12 @@ fn describe_block(rt: &Arc<Runtime>, st: &State, sid: SessionId, bid: PaneId) ->
             placement = Some((id_of("window", tab.id), id_of("layer", tab.id)));
             break;
         }
+    }
+    if placement.is_none() && session.hidden.contains(&bid) {
+        // Out of every window, still running (a hidden pane).
+        let mut block = list_block(rt, pane, None, None);
+        block["placement"] = json!("detached");
+        return Ok(block);
     }
     let (wid, lid) = placement.ok_or_else(|| not_found(format!("block {} is not in the session", id_of("block", bid))))?;
     Ok(list_block(rt, pane, Some(&wid), Some(&lid)))

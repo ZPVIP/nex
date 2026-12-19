@@ -154,7 +154,9 @@ const SUPPORTED: Record<string, PluginOverride> = {
   },
 };
 
-const FLOATING = "Needs floating panes.";
+// Nex opens their floating pane, but on macOS (Nex 0.3.0) it takes no
+// clicks or typing: they stay with the pane under it.
+const FLOATING = "Its floating pane doesn't take clicks or typing yet.";
 const SERVER = "Needs Rex's server.";
 // Draws its view in a window of its own, laid over the pane it finds in
 // Rex's window (by Rex's window owner and its session.view layout).

@@ -89,6 +89,7 @@ pub fn install(dir: &Path, package: &Package) -> Result<(), String> {
 
     let placed = unpack(package.archive, &staged).and_then(|commit| {
         entry_file(&staged, package.entry)?;
+        own_programs(&staged, &target)?;
         if target.exists() {
             std::fs::rename(&target, &old).map_err(|e| e.to_string())?;
         }
@@ -116,6 +117,29 @@ fn entry_file(folder: &Path, entry: Option<&str>) -> Result<(), String> {
     }
     let file = entry.map(|e| folder.join(e)).filter(|f| f.is_file()).ok_or("the download has no plugin in it")?;
     std::fs::rename(file, init).map_err(|e| e.to_string())
+}
+
+/// A plugin that brings programs of its own in `bin/` names that folder
+/// `@BINDIR@`, which its install script fills in (rex-worktree): Nex fills
+/// it in with the folder the plugin will be in, and lets them run.
+fn own_programs(staged: &Path, target: &Path) -> Result<(), String> {
+    let init = staged.join("init.lua");
+    let Ok(code) = std::fs::read_to_string(&init) else {
+        return Ok(());
+    };
+    if !code.contains("@BINDIR@") {
+        return Ok(());
+    }
+    let bin = target.join("bin");
+    std::fs::write(&init, code.replace("@BINDIR@", &bin.to_string_lossy().replace('\\', "/"))).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    for file in std::fs::read_dir(staged.join("bin")).into_iter().flatten().flatten() {
+        use std::os::unix::fs::PermissionsExt;
+        if file.path().is_file() {
+            let _ = std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    Ok(())
 }
 
 /// Unpacks GitHub's archive without its top folder, and returns the commit
@@ -237,6 +261,21 @@ mod tests {
 
     fn package<'a>(archive: &'a [u8], entry: Option<&'a str>) -> Package<'a> {
         Package { id: "demo", repository: "me/demo", entry, archive }
+    }
+
+    #[test]
+    fn fills_in_the_plugins_own_bin_folder() {
+        let d = Dir::new("bindir");
+        let files = [("lua/init.lua", "local BINDIR = \"@BINDIR@\""), ("bin/rex-wt", "#!/bin/sh")];
+        install(&d.0, &package(&archive("aaa", &files), Some("lua/init.lua"))).unwrap();
+        let folder = d.0.join("plugins/demo");
+        let code = std::fs::read_to_string(folder.join("init.lua")).unwrap();
+        assert_eq!(code, format!("local BINDIR = \"{}\"", folder.join("bin").to_string_lossy().replace('\\', "/")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(folder.join("bin/rex-wt")).unwrap().permissions().mode() & 0o111, 0o111);
+        }
     }
 
     #[test]

@@ -413,6 +413,14 @@ fn install(lua: &Lua, dir: &std::path::Path) -> mlua::Result<()> {
             to_lua(lua, &r)
         })?,
     )?;
+    n.set(
+        "spawn",
+        lua.create_function(|lua, (argv, opts): (Value, Value)| {
+            let argv = from_lua(lua, argv)?;
+            let opts = from_lua(lua, opts)?;
+            spawn(&argv, &opts).map_err(mlua::Error::RuntimeError)
+        })?,
+    )?;
     lua.globals().set("__nex", n)?;
     lua.load(PRELUDE).set_name("@nex/rex.lua").exec()
 }
@@ -433,15 +441,7 @@ fn host_call(kind: &str, params: Json) -> Json {
     }
 }
 
-/// Runs `argv` (a list, or a string run by the shell) and waits:
-/// `{ ok, code, stdout, stderr }`. Options: `cwd`, `env` (a `false` value
-/// unsets), `stdin`, `timeout` (seconds).
-pub fn exec(argv: &Json, opts: &Json) -> Result<Json, String> {
-    exec_polling(argv, opts, &mut || {})
-}
-
-/// [`exec`], calling `poll` while it waits.
-fn exec_polling(argv: &Json, opts: &Json, poll: &mut dyn FnMut()) -> Result<Json, String> {
+fn command(argv: &Json, opts: &Json) -> Result<Command, String> {
     let args: Vec<String> = match argv {
         Json::Array(a) => a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect(),
         Json::String(s) if cfg!(windows) => vec!["cmd".into(), "/C".into(), s.clone()],
@@ -452,7 +452,7 @@ fn exec_polling(argv: &Json, opts: &Json, poll: &mut dyn FnMut()) -> Result<Json
         return Err("rex.exec needs a program to run".into());
     };
     let mut cmd = Command::new(program);
-    cmd.args(rest).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(rest);
     // Programs plugins run find Nex's `rex` first, as in a pane.
     if let Some(dir) = serve::rex_dir() {
         cmd.env("PATH", nex_core::paths::path_with_first(dir));
@@ -475,6 +475,32 @@ fn exec_polling(argv: &Json, opts: &Json, poll: &mut dyn FnMut()) -> Result<Json
             }
         }
     }
+    Ok(cmd)
+}
+
+/// Starts `argv` and leaves it running (`rex.exec.start` with `detach`):
+/// no input, its output dropped, reaped on a thread of its own.
+pub fn spawn(argv: &Json, opts: &Json) -> Result<(), String> {
+    let mut cmd = command(argv, opts)?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = cmd.spawn().map_err(|e| format!("could not run {program}: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Runs `argv` (a list, or a string run by the shell) and waits:
+/// `{ ok, code, stdout, stderr }`. Options: `cwd`, `env` (a `false` value
+/// unsets), `stdin`, `timeout` (seconds).
+pub fn exec(argv: &Json, opts: &Json) -> Result<Json, String> {
+    exec_polling(argv, opts, &mut || {})
+}
+
+/// [`exec`], calling `poll` while it waits.
+fn exec_polling(argv: &Json, opts: &Json, poll: &mut dyn FnMut()) -> Result<Json, String> {
+    let mut cmd = command(argv, opts)?;
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let program = cmd.get_program().to_string_lossy().into_owned();
     let mut child = cmd.spawn().map_err(|e| format!("could not run {program}: {e}"))?;
     let input = opts.get("stdin").and_then(Json::as_str).unwrap_or("").to_owned();
     let mut stdin = child.stdin.take();
@@ -624,10 +650,56 @@ mod tests {
     fn unsupported_calls_answer_nil_and_a_reason() {
         let lua = lua_with_rex();
         let ok: bool = lua
-            .load(r#"local r, err = rex.call("session.view", {}) return r == nil and err:find("does not support") ~= nil"#)
+            .load(r#"local r, err = rex.call("session.new_layer", {}) return r == nil and err:find("does not support") ~= nil"#)
             .eval()
             .unwrap();
         assert!(ok);
+    }
+
+    #[test]
+    fn actions_see_their_args_and_ids_and_can_stop() {
+        let lua = lua_with_rex();
+        lua.load(r#"rex.action{ name = "a", run = function(ctx, args)
+                      seen = { rex.args.x, rex.session_id, rex.block_id }
+                      rex.stop()
+                      seen = "not stopped"
+                    end }
+                    rex.action{ name = "b", run = function() return rex.args end }"#)
+            .exec()
+            .unwrap();
+        run_action(&lua, "a", &json!({ "session_id": 4, "block_id": 9 }), &json!({ "x": "y" })).unwrap();
+        let ok: bool = lua.load(r#"return seen[1] == "y" and seen[2] == 4 and seen[3] == 9 and rex.args == nil and rex.block_id == nil"#).eval().unwrap();
+        assert!(ok);
+        // Outside an action there is no client to queue for.
+        let ok: bool = lua.load(r#"return not pcall(rex.client.queue, "session.select", {})"#).eval().unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn there_are_no_other_servers() {
+        let lua = lua_with_rex();
+        let ok: bool = lua.load(r#"local ok, err = pcall(rex.server, "devbox") return not ok and #rex.servers() == 0 and tostring(err):find("devbox") ~= nil"#).eval().unwrap();
+        assert!(ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_start_detached_leaves_it_running() {
+        let lua = lua_with_rex();
+        let file = std::env::temp_dir().join(format!("nex-detach-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let ok: bool = lua
+            .load(format!(r#"local h = rex.exec.start({{ "/bin/sh", "-c", "sleep 0.1; echo hi > {}" }}, {{ detach = true }})
+                     return h ~= nil and h:wait().ok"#, file.display()))
+            .eval()
+            .unwrap();
+        assert!(ok);
+        let started = Instant::now();
+        while !file.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hi\n");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
@@ -647,6 +719,9 @@ mod catalog_tests {
     //! The catalog's DiffDeck and Linear plugins, loaded as Rex loads them,
     //! with the app's side answered here.
     use super::*;
+
+    /// The app's side is one channel: one test at a time answers it.
+    static HOST: Mutex<()> = Mutex::new(());
 
     const DIFFDECK: &str = include_str!("testdata/diffdeck.lua");
     const LINEAR: &str = include_str!("testdata/linear.lua");
@@ -682,8 +757,71 @@ mod catalog_tests {
         (h, ())
     }
 
+    /// The calls the new plugins make, and what the app is asked.
+    #[test]
+    fn session_block_and_client_calls_reach_the_app() {
+        let _serial = HOST.lock().unwrap_or_else(|e| e.into_inner());
+        let lua = new_lua();
+        install(&lua, std::path::Path::new("/cfg")).unwrap();
+        lua.load(r#"rex.action{ name = "go", run = function(ctx)
+                      local view = rex.session.view{}
+                      local proc = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
+                      local list = rex.call("session.list")
+                      local made = rex.call("session.create", { label = "app", initial_windows = { { window_label = "t" } } })
+                      rex.session.close_window{ window_id = 2 }
+                      rex.client.queue("session.select", { session_id = made.session_id })
+                      return view.windows[1].window_id + #list.sessions + #proc.foreground.cwd
+                    end }"#)
+            .exec()
+            .unwrap();
+        let (h, _) = answer_host(vec![
+            ("view", json!({ "value": { "windows": [{ "window_id": 2 }] } })),
+            ("block_method", json!({ "value": { "foreground": { "cwd": "/tmp" } } })),
+            ("session_list", json!({ "value": { "sessions": [{ "session_id": 1, "label": "a" }] } })),
+            ("session_create", json!({ "value": { "session_id": 5 } })),
+            ("close_window", json!({ "value": {} })),
+            ("client_queue", json!({ "value": {} })),
+        ]);
+        run_action(&lua, "go", &json!({ "session_id": 1, "block_id": 7 }), &json!({})).unwrap();
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["params"]["session_id"], 1, "session filled in");
+        assert_eq!(seen[1]["params"]["block_id"], 7);
+        assert_eq!(seen[1]["params"]["method"], "process");
+        assert_eq!(seen[4]["params"]["session_id"], 1);
+        assert_eq!(seen[5]["params"], json!({ "name": "session.select", "args": { "session_id": 5 } }));
+    }
+
+    /// `rex ls` and `rex window new` from a plugin are answered by Nex.
+    #[test]
+    fn the_rex_command_is_answered_by_nex() {
+        let _serial = HOST.lock().unwrap_or_else(|e| e.into_inner());
+        let lua = new_lua();
+        install(&lua, std::path::Path::new("/cfg")).unwrap();
+        lua.load(r#"rex.action{ name = "go", run = function()
+                      local ls = rex.exec({ "/opt/homebrew/bin/rex", "--autostart", "false", "ls", "--json" })
+                      local w = rex.exec({ "rex", "--autostart=false", "window", "new", "-s", "3", "Fix it", "--cwd", "/src", "--json", "--", "sh", "-c", "claude --resume x" })
+                      -- The rest go to Nex's rex command (none here), not to the Rex named.
+                      local bad, why = rex.exec({ "/no/such/dir/rex", "block", "close" })
+                      result = { rex.json.decode(ls.stdout).sessions[1].label, rex.json.decode(w.stdout).window_id, bad == nil, tostring(why) }
+                    end }"#)
+            .exec()
+            .unwrap();
+        let (h, _) = answer_host(vec![
+            ("session_list", json!({ "value": { "sessions": [{ "session_id": 3, "label": "src" }] } })),
+            ("new_window", json!({ "value": { "window_id": 11, "block_ids": [12] } })),
+        ]);
+        run_action(&lua, "go", &json!({}), &json!({})).unwrap();
+        let seen = h.join().unwrap();
+        assert_eq!(seen[1]["params"]["session_id"], 3);
+        assert_eq!(seen[1]["params"]["window_label"], "Fix it");
+        assert_eq!(seen[1]["params"]["layout"]["options"], json!({ "cwd": "/src", "command": ["sh", "-c", "claude --resume x"] }));
+        let ok: bool = lua.load(r#"return result[1] == "src" and result[2] == 11 and result[3] and result[4]:find("could not run rex:") ~= nil"#).eval().unwrap();
+        assert!(ok);
+    }
+
     #[test]
     fn diffdeck_and_linear_register_and_diffdeck_asks_to_install() {
+        let _serial = HOST.lock().unwrap_or_else(|e| e.into_inner());
         let lua = new_lua();
         install(&lua, std::path::Path::new("/cfg")).unwrap();
         load_plugin(&lua, "diffdeck", DIFFDECK);

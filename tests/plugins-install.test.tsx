@@ -21,6 +21,7 @@ test("a failed install is reported and can be tried again", async () => {
   await app.press("id:plugin-install-diffdeck");
   await app.waitFor("text:Could not install DiffDeck", { timeout: 10000 });
   await app.waitFor("text:GitHub answered 404 for sab1tm/rex-diffdeck");
-  expect(app.requests().map((r) => r.url)).toEqual(["https://codeload.github.com/sab1tm/rex-diffdeck/tar.gz/HEAD"]);
+  // The page also reads the plugin registry, which isn't stubbed here.
+  expect(app.requests().map((r) => r.url).filter((u) => !u.includes("rex-plugin-registry"))).toEqual(["https://codeload.github.com/sab1tm/rex-diffdeck/tar.gz/HEAD"]);
   await app.press("id:plugin-install-diffdeck");
 });

@@ -65,7 +65,7 @@ export function CommandPalette() {
       if (p.kind === "renameTab") query.set("");
       else if (p.kind === "plugin") {
         const pr = pluginPrompt();
-        query.set(pr?.kind === "input" ? (pr.value ?? "") : "");
+        query.set(pr?.value ?? "");
       }
       else if (p.kind === "goToDirectory") {
         query.set(p.insert ? "" : withSlash(shortPath(paneInfo(p.pane)?.cwd ?? "")));
@@ -131,13 +131,16 @@ export function CommandPalette() {
         if (pr.kind === "input") {
           return [{ key: "submit", label: q ? `“${q}”` : pr.title, trailingReturn: true, run: () => answerPrompt(q) }];
         }
-        return fuzzyFilter(q, pr.items, (it) => `${it.title} ${it.subtitle ?? ""}`).map(({ item, match }) => ({
+        const picks: Row[] = fuzzyFilter(q, pr.items, (it) => `${it.title} ${it.subtitle ?? ""}`).map(({ item, match }) => ({
           key: `p-${item.id}`,
           label: item.title,
           matches: match.indices.filter((i) => i < item.title.length),
           detail: item.subtitle,
           run: () => answerPrompt(pr.multiple ? [item.value] : item.value),
         }));
+        // rex.ui.pick{ allow_other = true }: what was typed is an answer too.
+        if (pr.other && q) picks.push({ key: "p-other", label: `“${q}”`, trailingReturn: picks.length === 0, run: () => answerPrompt({ text: q }) });
+        return picks;
       }
       case "theme":
         return themeRows(q);

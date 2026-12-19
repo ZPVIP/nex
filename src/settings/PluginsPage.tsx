@@ -4,7 +4,7 @@
 
 import { cleanup, computed, effect, openUrl, signal, untracked, View } from "nsh";
 import { pluginCommands } from "../state/commands";
-import { catalog, catalogPlugin, type CatalogPlugin, type PluginField } from "../state/plugin-catalog";
+import { catalog, catalogPlugin, loadRegistry, type CatalogPlugin, type PluginField } from "../state/plugin-catalog";
 import {
   checkPlugins,
   installedPlugin,
@@ -53,7 +53,10 @@ function PluginControls(props: { plugin: InstalledPlugin }) {
 
 export function PluginsPage() {
   const installed = () => pluginState()?.plugins ?? [];
-  const available = () => catalog.filter((c) => !installed().some((p) => p.id === c.id));
+  const listed = () => catalog().filter((c) => !installed().some((p) => p.id === c.id));
+  const available = () => listed().filter((c) => c.supported);
+  const unsupported = () => listed().filter((c) => !c.supported);
+  void loadRegistry();
   const ids = computed(() => installed().map((p) => `${p.id}@${p.commit}`).join());
   effect(() => {
     ids();
@@ -93,12 +96,13 @@ export function PluginsPage() {
           <Card>
             {available().map((p, i) => (
               <Row
+                testID={`plugin-available-${p.id}`}
                 first={i === 0}
                 label={p.name}
                 description={p.description}
                 control={
                   <View class="flex-row items-center gap-1.5">
-                    <IconButton icon="externalLink" label={`${p.name} on GitHub`} onPress={() => openUrl(`https://github.com/${p.repository}`)} />
+                    <IconButton icon="externalLink" label={`${p.name} on GitHub`} onPress={() => openUrl(p.url)} />
                     <Button testID={`plugin-install-${p.id}`} label={pluginBusy()[p.id] ? BUSY[pluginBusy()[p.id]] : "Install"} disabled={!!pluginBusy()[p.id]} onPress={() => void install(p)} />
                   </View>
                 }
@@ -107,7 +111,28 @@ export function PluginsPage() {
           </Card>
         </Section>
       ) : null}
-      {!installed().length && !available().length ? (
+      {unsupported().length ? (
+        <Section title="Not on Nex yet" footnote="These use parts of Rex that Nex doesn't have.">
+          <Card>
+            {unsupported().map((p, i) => (
+              <Row
+                testID={`plugin-unsupported-${p.id}`}
+                first={i === 0}
+                disabled
+                label={p.name}
+                description={p.reason}
+                control={
+                  <View class="flex-row items-center gap-1.5">
+                    <IconButton icon="externalLink" label={`${p.name} on GitHub`} onPress={() => openUrl(p.url)} />
+                    <Button testID={`plugin-install-${p.id}`} label="Install" disabled />
+                  </View>
+                }
+              />
+            ))}
+          </Card>
+        </Section>
+      ) : null}
+      {!installed().length && !listed().length ? (
         <Card>
           <Row first label="No plugins for this system yet" description="The ones Nex can run need macOS or Linux." />
         </Card>

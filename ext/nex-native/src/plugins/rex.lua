@@ -6,7 +6,7 @@
 local N = __nex
 __nex = nil
 
-rex = { version = "1.0.1", app = "nex", json = {}, ui = {}, session = {}, layout = {} }
+rex = { version = "1.0.1", app = "nex", json = {}, ui = {}, session = {}, layout = {}, block = {}, client = {} }
 
 local actions, order, binds = {}, {}, {}
 
@@ -77,9 +77,10 @@ function rex.ui.input(opts)
   return value
 end
 
-function rex.session.new_window(opts) return host("new_window", opts) end
-function rex.session.new_split(opts) return host("new_split", opts) end
-function rex.session.list_blocks(opts) return host("list_blocks", opts) end
+-- The action running now: its ctx fills in the IDs Rex fills in.
+local current = {}
+-- What `rex.client.queue` asked for, done after `run` returns.
+local queued = {}
 
 function rex.layout.block(opts)
   local block = { type = "block" }
@@ -93,18 +94,38 @@ local function exec(argv, opts)
   return r
 end
 
+local rex_command
+local function run(argv, opts)
+  if rex_command and type(argv) == "table" and type(argv[1]) == "string" and (argv[1] == "rex" or argv[1]:match("[/\\]rex$")) then
+    local answered, instead = rex_command(argv)
+    if answered then return answered end
+    argv = instead
+  end
+  return exec(argv, opts)
+end
+
 -- rex.exec(argv, opts) waits; rex.exec.start(argv, opts) returns a handle
--- whose :wait() gives the same answer (Nex runs it right away).
+-- whose :wait() gives the same answer. With `detach`, Nex leaves it running
+-- and the handle's :wait() answers right away.
 rex.exec = setmetatable({
   start = function(argv, opts)
-    local r, err = exec(argv, opts)
+    if opts and opts.detach then
+      local ok, err = pcall(N.spawn, argv, opts)
+      if not ok then return nil, tostring(err) end
+      return { wait = function() return { ok = true, code = nil, stdout = "", stderr = "", timed_out = false } end }
+    end
+    local r, err = run(argv, opts)
     return { wait = function() return r, err end }
   end,
 }, {
-  __call = function(_, argv, opts) return exec(argv, opts) end,
+  __call = function(_, argv, opts) return run(argv, opts) end,
 })
 
 local calls = {
+  ["session.list"] = "session_list",
+  ["session.view"] = "view",
+  ["session.create"] = "session_create",
+  ["session.close_window"] = "close_window",
   ["session.list_blocks"] = "list_blocks",
   ["session.new_split"] = "new_split",
   ["session.new_window"] = "new_window",
@@ -119,6 +140,95 @@ function rex.call(method, params)
   return host(kind, params)
 end
 
+-- rex.session.<method>(args): rex.call("session.<method>") with the
+-- session filled in.
+setmetatable(rex.session, {
+  __index = function(_, name)
+    return function(args)
+      local a = {}
+      for k, v in pairs(args or {}) do a[k] = v end
+      if a.session_id == nil then a.session_id = current.session_id end
+      return rex.call("session." .. name, a)
+    end
+  end,
+})
+
+-- rex.block.call(creator, method, args): a method of a block, the current
+-- one unless args say which. A terminal is every block Nex has.
+function rex.block.call(creator, method, args)
+  local a = {}
+  for k, v in pairs(args or {}) do a[k] = v end
+  if a.block_id == nil then a.block_id = current.block_id end
+  if a.block_id == nil then return nil, "there is no current block" end
+  a.creator, a.method = creator, method
+  return host("block_method", a)
+end
+
+-- rex.client.queue(name, args): run by the app after the action returns.
+function rex.client.queue(name, args)
+  if not current.running then error("rex.client.queue works only in an action", 2) end
+  queued[#queued + 1] = { name = name, args = args or {} }
+end
+
+-- Nex is one server: there are no others to name.
+function rex.servers() return {} end
+function rex.server(label) error("there is no server named " .. tostring(label), 2) end
+
+-- rex.stop(code) ends the action where it is, as Rex ends a script.
+local STOP = setmetatable({}, { __tostring = function() return "rex.stop works only in an action" end })
+function rex.stop(code) error(STOP, 0) end
+
+-- `rex …` run by rex.exec: Nex answers `ls`, `new`, `window new` and
+-- `version` itself (as Rex's CLI prints them); for the rest it gives the
+-- argv to run instead.
+function rex_command(argv)
+  -- Global flags first (`--autostart=false`, `--autostart false`).
+  local a, i = {}, 2
+  while i <= #argv and tostring(argv[i]):match("^%-") do
+    if not tostring(argv[i]):find("=", 1, true) and (argv[i + 1] == "true" or argv[i + 1] == "false") then i = i + 1 end
+    i = i + 1
+  end
+  for j = i, #argv do a[#a + 1] = tostring(argv[j]) end
+  local function out(value, err)
+    if value == nil then return { ok = false, code = 1, stdout = "", stderr = "Error: " .. tostring(err) .. "\n", timed_out = false } end
+    return { ok = true, code = 0, stdout = N.json_encode(value) .. "\n", stderr = "", timed_out = false }
+  end
+  -- Options before `--`, the program after it.
+  local function parse(from)
+    local o, rest, i = { words = {} }, nil, from
+    while i <= #a do
+      local v = a[i]
+      if v == "--" then rest = { unpack(a, i + 1) } break
+      elseif v == "--json" then o.json = true
+      elseif v == "-s" or v == "--session" then o.session = a[i + 1] i = i + 1
+      elseif v == "--cwd" or v == "--window" then o[v:sub(3)] = a[i + 1] i = i + 1
+      elseif v:sub(1, 1) ~= "-" then o.words[#o.words + 1] = v end
+      i = i + 1
+    end
+    return o, rest
+  end
+  local function layout(o, command)
+    return rex.layout.block{ options = { cwd = o.cwd, command = command } }
+  end
+  if a[1] == "version" then return { ok = true, code = 0, stdout = "rex " .. rex.version .. " (nex)\n", stderr = "", timed_out = false } end
+  if a[1] == "ls" then return out(host("session_list", {})) end
+  if a[1] == "window" and a[2] == "new" then
+    local o, command = parse(3)
+    local w, err = host("new_window", { session_id = tonumber(o.session) or o.session, window_label = o.words[1], focus = true, layout = layout(o, command) })
+    if w then w.session_id = tonumber(o.session) or o.session end
+    return out(w, err)
+  end
+  if a[1] == "new" then
+    local o, command = parse(2)
+    return out(host("session_create", { label = o.words[1], initial_windows = { { window_label = o.window, layout = layout(o, command) } } }))
+  end
+  -- The rest go to Nex's `rex` command, first on the PATH of what plugins
+  -- run, even when the plugin named a Rex installed beside Nex.
+  local rest = { "rex" }
+  for k = 2, #argv do rest[#rest + 1] = argv[k] end
+  return nil, rest
+end
+
 -- rex.invoke runs an action here, or (in a script, which has none of
 -- init.lua's) the app's.
 function rex.invoke(name, args)
@@ -128,7 +238,7 @@ function rex.invoke(name, args)
     if ok then return r end
     return nil, tostring(r)
   end
-  if not rex.args then return nil, "There is no action named " .. tostring(name) end
+  if current.running or not rex.args then return nil, "There is no action named " .. tostring(name) end
   local r = N.invoke(tostring(name), { session_id = rex.session_id, block_id = rex.block_id, origin = "invoke" }, args or {})
   if r.error ~= nil then return nil, r.error end
   return r.value
@@ -195,10 +305,27 @@ function __nex_loop()
   end
 end
 
+-- Runs an action as Rex does: rex.args and the IDs are the run's, and what
+-- it queued is done once it returns.
 function __nex_run(name, ctx, args)
   local a = actions[name]
   if not a then error("There is no action named " .. tostring(name), 0) end
-  return a.spec.run(ctx or {}, args or {})
+  ctx, args = ctx or {}, args or {}
+  current = { running = true, session_id = ctx.session_id, block_id = ctx.block_id }
+  queued = {}
+  rex.args, rex.session_id, rex.block_id, rex.client_id = args, ctx.session_id, ctx.block_id, ctx.client_id
+  local ok, result = pcall(a.spec.run, ctx, args)
+  current = {}
+  rex.args, rex.session_id, rex.block_id, rex.client_id = nil, nil, nil, nil
+  local q = queued
+  queued = {}
+  -- Rex drops what a failed action queued.
+  if not ok and result ~= STOP then error(result, 0) end
+  for _, item in ipairs(q) do
+    local _, why = host("client_queue", item)
+    if why then N.log("warn", tostring(item.name) .. ": " .. tostring(why)) end
+  end
+  if ok then return result end
 end
 
 function __nex_state()

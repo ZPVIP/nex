@@ -7,9 +7,10 @@
 // app-wide.
 
 import { computed, signal } from "nsh";
+import { homedir } from "os";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, currentTab, focusedPaneId, model, paneInfo, tabOfPane } from "../nex/client";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, model, paneInfo, tabOfPane } from "../nex/client";
 import { layoutPanes, type SplitDirection } from "../nex/types";
 import { catalogPlugin, type CatalogPlugin } from "./plugin-catalog";
 import { closeOverlay, openPalette, overlay } from "./ui";
@@ -63,7 +64,7 @@ export interface PickItem {
 
 /** The host call the palette is answering, if any. */
 export const pluginPrompt = signal<
-  | { id: number; kind: "pick"; title: string; placeholder?: string; items: PickItem[]; multiple: boolean }
+  | { id: number; kind: "pick"; title: string; placeholder?: string; items: PickItem[]; multiple: boolean; value?: string; other: boolean }
   | { id: number; kind: "input"; title: string; placeholder?: string; value?: string }
   | null
 >(null);
@@ -208,7 +209,10 @@ function context() {
     session_id: currentSession()?.id ?? null,
     window_id: currentTab()?.id ?? null,
     block_id: pane,
-    client_id: null,
+    // The app is the session's one client.
+    client_id: 1,
+    // Rex's ctx.origin: run by a person (a key or the palette), not a script.
+    origin: "palette",
     cwd: paneInfo(pane)?.cwd ?? null,
   };
 }
@@ -258,6 +262,15 @@ function typedInput(layout: any): string | null {
   return null;
 }
 
+/** A path a plugin gave for a pane: `~` is the home folder, a relative
+ * one is in the pane's folder, none is the pane's folder (null). */
+function inPane(cwd: string | null | undefined, path: string): string | null {
+  if (!path) return null;
+  if (path === "~" || path.startsWith("~/")) return homedir().replace(/\\/g, "/") + path.slice(1);
+  if (path.startsWith("/") || !cwd) return path;
+  return `${cwd.replace(/\/+$/, "")}/${path}`;
+}
+
 function blocks(sessionId: number | null) {
   const out: Record<string, unknown>[] = [];
   for (const s of model().sessions) {
@@ -279,7 +292,7 @@ async function answer(id: number, kind: string, params: any) {
         const items: PickItem[] = (params.items ?? []).map((it: any) =>
           typeof it === "string" ? { id: it, value: it, title: it } : { id: String(it.id ?? it.title), value: it.id ?? it.title, title: String(it.title ?? it.id), subtitle: it.subtitle ?? it.description },
         );
-        pluginPrompt.set({ id, kind: "pick", title: params.title ?? "Choose", placeholder: params.placeholder, items, multiple: !!params.multiple });
+        pluginPrompt.set({ id, kind: "pick", title: params.title ?? "Choose", placeholder: params.placeholder, items, multiple: !!params.multiple, value: params.value ?? undefined, other: !!params.allow_other });
         openPalette({ kind: "plugin", id });
         return;
       }
@@ -330,8 +343,65 @@ async function answer(id: number, kind: string, params: any) {
         const info = paneInfo(params.block_id);
         if (!info) return fail(id, "there is no such pane");
         if (params.method === "process") return reply(id, { foreground: { cwd: info.cwd, command: info.program, pid: info.pid } });
-        if (params.method === "pwd") return reply(id, { pwd: info.cwd });
+        if (params.method === "pwd") return reply(id, { path: info.cwd, pwd: info.cwd });
+        if (params.method === "title") return reply(id, { title: info.title ?? "" });
+        if (params.method === "list_dir") {
+          // Relative to the pane's folder, listed where the pane runs.
+          const l = await A.listDir(params.block_id, inPane(info.cwd, String(params.path ?? "")));
+          if (!l) return reply(id, { status: "not_found", path: String(params.path ?? "") });
+          const limit = typeof params.limit === "number" ? params.limit : Infinity;
+          const entries = l.entries.filter((e) => params.files || e.is_dir).map((e) => ({ name: e.name, file: !e.is_dir, size: e.size }));
+          return reply(id, { status: "ok", path: l.path, entries: entries.slice(0, limit), truncated: entries.length > limit });
+        }
+        if (params.method === "download_begin") {
+          // Only what a download needs to start: the file's full path and size.
+          const path = inPane(info.cwd, String(params.path ?? "")) ?? "";
+          const slash = path.lastIndexOf("/");
+          const dir = slash < 0 ? null : path.slice(0, slash) || "/";
+          const name = path.slice(slash + 1);
+          const l = await A.listDir(params.block_id, dir);
+          const file = l?.entries.find((e) => e.name === name && !e.is_dir);
+          if (!l || !file) return fail(id, `${path} is not a file`);
+          return reply(id, { path: `${l.path.replace(/\/+$/, "")}/${name}`, name, size: file.size });
+        }
         return fail(id, `Nex does not support block.${params.method} yet`);
+      }
+      case "session_list":
+        return reply(id, { sessions: model().sessions.map((s) => ({ session_id: s.id, label: s.name })) });
+      case "view": {
+        const s = model().sessions.find((x) => x.id === (params.session_id ?? currentSession()?.id));
+        if (!s) return fail(id, "there is no such session");
+        const windows = s.tabs.map((t) => ({
+          window_id: t.id,
+          label: t.name,
+          layers: [{ kind: "tiled", blocks: layoutPanes(t.layout).map((p) => ({ block_id: p, label: paneInfo(p)?.name ?? null })) }],
+        }));
+        return reply(id, { session_id: s.id, label: s.name, active_window_id: s.active_tab, windows });
+      }
+      case "session_create": {
+        // A Rex session with its first window: a Nex session with its tab.
+        const first = (params.initial_windows ?? [])[0] ?? {};
+        const layout = first.layout ?? {};
+        const r = (await Nex.request({ CreateSession: { name: params.label ?? null, cwd: layout.options?.cwd ?? null, command: null } })) as { Session?: [number, number, number] };
+        if (!r?.Session) return fail(id, "could not make a session");
+        const [session, tab, pane] = r.Session;
+        if (first.window_label) await A.renameTab(tab, String(first.window_label));
+        const input = typedInput(layout);
+        if (input) Nex.sendText(pane, input);
+        return reply(id, { session_id: session, window_id: tab, window_ids: [tab], block_ids: [pane] });
+      }
+      case "close_window":
+        await Nex.request({ CloseTab: { tab: params.window_id } });
+        return reply(id, {});
+      case "client_queue": {
+        // What an action asked the app to do once it returned.
+        const a = params.args ?? {};
+        if (params.name === "session.select") {
+          if (a.session_id != null) currentSessionId.set(a.session_id);
+          if (a.window_id != null) await A.selectTab(a.window_id);
+          return reply(id, {});
+        }
+        return fail(id, `Nex does not support ${params.name} yet`);
       }
       default:
         return fail(id, `Nex does not support ${kind} yet`);

@@ -1,10 +1,11 @@
-// The Rex plugins Settings ▸ Plugins offers: those from
-// rexpluginmarketplace.com that use only what Nex's `rex` API has (see
-// nex-native's plugins/rex.lua). The others need the `rex` command or
-// Rex's server. `fields` are the options worth a form; their keys are the
-// plugin's own `setup` options.
+// The Rex plugins Settings ▸ Plugins lists: every entry of the community
+// registry (github.com/bedirhangull/rex-plugin-registry, published as
+// registry.json), with what Nex adds by id. SUPPORTED are those that use
+// only what Nex's `rex` API has (see nex-native's plugins/rex.lua): they
+// install, with their `fields` as a form (keys are the plugin's own
+// `setup` options). The others are listed, greyed, with what Nex lacks.
 
-import { platform } from "nsh";
+import { computed, platform, signal, Storage } from "nsh";
 
 export interface PluginField {
   /** The option's name; for a secret, the Keychain service. */
@@ -21,16 +22,42 @@ export interface PluginField {
   url?: string;
 }
 
+/** An entry of the registry, as plugins/*.json has it. */
+export interface RegistryPlugin {
+  id: string;
+  name: string;
+  description: string;
+  /** The repository's URL. */
+  repository: string;
+  /** Leave out when it works everywhere. */
+  platforms?: readonly string[];
+}
+
+/** What Nex adds to a supported registry entry. */
+interface PluginOverride {
+  name?: string;
+  description?: string;
+  /** The plugin's Lua file, where the repository has no init.lua. */
+  entry?: string;
+  /** Where Nex runs it, when that is narrower than the registry says. */
+  platforms?: readonly string[];
+  fields?: readonly PluginField[];
+}
+
 export interface CatalogPlugin {
   id: string;
   name: string;
   description: string;
   /** `owner/repo` on GitHub. */
   repository: string;
-  /** The plugin's Lua file, where the repository has no init.lua. */
+  /** The repository's page. */
+  url: string;
   entry?: string;
   platforms: readonly string[];
   fields: readonly PluginField[];
+  /** Nex can run it; otherwise `reason` says what it lacks. */
+  supported: boolean;
+  reason?: string;
 }
 
 const ISSUE_FIELDS: readonly PluginField[] = [
@@ -39,20 +66,15 @@ const ISSUE_FIELDS: readonly PluginField[] = [
   { key: "start", label: "Move to In Progress", kind: "switch", description: "When you pick an issue.", default: true },
 ];
 
-const CATALOG: readonly CatalogPlugin[] = [
-  {
-    id: "diffdeck",
+const SUPPORTED: Record<string, PluginOverride> = {
+  diffdeck: {
     name: "DiffDeck",
     description: "Shows the folder's uncommitted Git changes in a pane.",
-    repository: "sab1tm/rex-diffdeck",
     platforms: ["macos", "linux"],
-    fields: [],
   },
-  {
-    id: "linear",
+  linear: {
     name: "Linear",
     description: "Starts one of your Linear issues in its own tab.",
-    repository: "bedirhangull/rex-linear",
     platforms: ["macos"],
     fields: [
       { key: "linear-api-key", label: "API key", kind: "secret", description: "Kept in the macOS Keychain.", url: "https://linear.app/settings/account/security" },
@@ -60,11 +82,9 @@ const CATALOG: readonly CatalogPlugin[] = [
       ...ISSUE_FIELDS,
     ],
   },
-  {
-    id: "jira",
+  jira: {
     name: "Jira",
     description: "Starts one of your Jira issues in its own tab.",
-    repository: "herenereh/rex-jira",
     platforms: ["macos"],
     fields: [
       { key: "site", label: "Site", kind: "text", required: true, placeholder: "your-team.atlassian.net" },
@@ -74,17 +94,171 @@ const CATALOG: readonly CatalogPlugin[] = [
       ...ISSUE_FIELDS,
     ],
   },
-  {
-    id: "homemade",
+  homemade: {
     name: "Homemade",
     description: "Opens your Homemade VMs over SSH. Needs the homemade command.",
-    repository: "usehomemade/rex-homemade",
     entry: "homemade.lua",
     platforms: ["macos", "linux"],
-    fields: [],
   },
+  "rex-claude-history": {
+    name: "Claude History",
+    description: "Opens one of your closed Claude Code sessions again in a new tab.",
+  },
+  "rex-worktree": {
+    name: "Worktree",
+    description: "Opens each Git worktree in a tab of its repository's session.",
+    entry: "lua/init.lua",
+    fields: [
+      { key: "worktree_root", label: "Worktrees folder", kind: "text", description: "Where new worktrees go.", placeholder: "~/code/worktrees" },
+      { key: "branch_prefix", label: "Branch prefix", kind: "text", description: "Starts the name of a new worktree's branch.", placeholder: "feat/" },
+    ],
+  },
+  download: {
+    name: "Download",
+    description: "Downloads a file from the focused terminal's machine, local or remote.",
+    entry: "download.lua",
+    platforms: ["macos"],
+    fields: [
+      { key: "key", label: "Shortcut", kind: "text", description: "Picks a file to download.", placeholder: "alt+cmd+s" },
+      { key: "dir", label: "Folder", kind: "text", description: "Where downloads go.", placeholder: "~/Downloads" },
+    ],
+  },
+};
+
+const FLOATING = "Needs floating panes.";
+const COMMAND = "Needs the rex command.";
+const SERVER = "Needs Rex's server.";
+
+/** What Nex lacks for each registry entry it can't run. */
+const REASONS: Record<string, string> = {
+  filecmd: FLOATING,
+  diffnote: FLOATING,
+  clickup: COMMAND,
+  handoff: COMMAND,
+  "rex-tree": COMMAND,
+  rexphone: COMMAND,
+  "revyl-rex": COMMAND,
+  rexstage: COMMAND,
+  "tuist-rex": COMMAND,
+  "rex-agent-resume": COMMAND,
+  "rex-hostcolor": COMMAND,
+  numpane: COMMAND,
+  "rex-sidebar": COMMAND,
+  "rex-routines": COMMAND,
+  "rex-fingers": SERVER,
+  rexcraft: SERVER,
+  "rex-crew": SERVER,
+  herdrex: SERVER,
+  "rex-beside": SERVER,
+  leaf: SERVER,
+  rexq: SERVER,
+};
+
+/** Offline, before the registry was first read: the supported ones. */
+const BUILT_IN: readonly RegistryPlugin[] = [
+  { id: "diffdeck", name: "DiffDeck", description: "", repository: "https://github.com/sab1tm/rex-diffdeck", platforms: ["macos", "linux"] },
+  { id: "linear", name: "Linear", description: "", repository: "https://github.com/bedirhangull/rex-linear", platforms: ["macos"] },
+  { id: "jira", name: "Jira", description: "", repository: "https://github.com/herenereh/rex-jira", platforms: ["macos"] },
+  { id: "homemade", name: "Homemade", description: "", repository: "https://github.com/usehomemade/rex-homemade" },
+  { id: "rex-claude-history", name: "Claude History", description: "", repository: "https://github.com/hermanschutte/rex-claude-history", platforms: ["macos", "linux"] },
+  { id: "rex-worktree", name: "rex-worktree", description: "", repository: "https://github.com/wuyuxiangX/rex-worktree", platforms: ["macos", "linux"] },
+  { id: "download", name: "rex-download", description: "", repository: "https://github.com/williamrowell/rex-download", platforms: ["macos"] },
 ];
 
-export const catalog = CATALOG.filter((p) => p.platforms.includes(platform.os));
+/** `owner/repo` from a GitHub URL (or already one). */
+export function githubRepository(url: string): string | null {
+  const m = /^(?:https?:\/\/(?:www\.)?github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/#?].*)?$/.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
 
-export const catalogPlugin = (id: string) => CATALOG.find((p) => p.id === id);
+function toCatalog(r: RegistryPlugin): CatalogPlugin | null {
+  const o = SUPPORTED[r.id];
+  // A supported plugin installs from the repository Nex checked, whatever
+  // the registry says later.
+  const pinned = o ? BUILT_IN.find((b) => b.id === r.id)?.repository : undefined;
+  const repository = githubRepository(pinned ?? r.repository);
+  if (!repository) return null;
+  return {
+    id: r.id,
+    name: o?.name ?? r.name,
+    description: o?.description ?? r.description,
+    repository,
+    url: `https://github.com/${repository}`,
+    entry: o?.entry,
+    platforms: o?.platforms ?? r.platforms ?? ["macos", "linux", "windows"],
+    fields: o?.fields ?? [],
+    supported: !!o,
+    reason: o ? undefined : (REASONS[r.id] ?? "Not checked on Nex yet."),
+  };
+}
+
+/** The registry's entries, as last read (or the built-in ones). */
+const registry = signal<readonly RegistryPlugin[]>(BUILT_IN);
+
+const entries = computed(() => {
+  const out = registry().map(toCatalog).filter((p): p is CatalogPlugin => !!p);
+  // A supported plugin the registry dropped can still be installed.
+  for (const b of BUILT_IN) if (!out.some((p) => p.id === b.id)) out.push(toCatalog(b)!);
+  return out.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+});
+
+/** The plugins for this system, by name. */
+export const catalog = computed(() => entries().filter((p) => p.platforms.includes(platform.os)));
+
+export const catalogPlugin = (id: string) => entries().find((p) => p.id === id);
+
+// Reading the registry: from Storage at once, then from the network.
+
+export const REGISTRY_URL = "https://bedirhangull.github.io/rex-plugin-registry/registry.json";
+const CACHE_KEY = "nex.plugin-registry.v1";
+
+/** Its well-formed entries, or null when it isn't a registry. */
+function parseRegistry(data: unknown): RegistryPlugin[] | null {
+  const list = (data as { plugins?: unknown })?.plugins;
+  if (!Array.isArray(list)) return null;
+  const str = (v: unknown) => typeof v === "string" && v.length > 0;
+  return list
+    .filter((p) => p && str(p.id) && str(p.name) && str(p.repository))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: typeof p.description === "string" ? p.description : "",
+      repository: p.repository,
+      platforms: Array.isArray(p.platforms) ? p.platforms.filter((x: unknown) => typeof x === "string") : undefined,
+    }));
+}
+
+let cacheRead: Promise<void> | null = null;
+let fetched = false;
+
+function readCache() {
+  cacheRead ??= (async () => {
+    try {
+      const text = await Storage.getItem(CACHE_KEY);
+      const plugins = text ? parseRegistry(JSON.parse(text)) : null;
+      if (plugins?.length && !fetched) registry.set(plugins);
+    } catch {
+      // A broken cache is as good as none.
+    }
+  })();
+  return cacheRead;
+}
+
+/** Reads the registry, once a run: the cached copy first, then the
+ * published one. Offline it stays as it was, quietly. */
+export async function loadRegistry() {
+  await readCache();
+  if (fetched) return;
+  fetched = true;
+  try {
+    const response = await fetch(REGISTRY_URL);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const plugins = parseRegistry(await response.json());
+    if (!plugins?.length) throw new Error("not a registry");
+    registry.set(plugins);
+    Storage.setItem(CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), plugins })).catch(() => {});
+  } catch {
+    // Try again next time the page opens.
+    fetched = false;
+  }
+}

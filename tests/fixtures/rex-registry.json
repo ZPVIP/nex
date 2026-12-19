@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-18T00:00:00.000Z",
+  "source": "https://github.com/bedirhangull/rex-plugin-registry",
+  "count": 5,
+  "plugins": [
+    {
+      "id": "rex-claude-history",
+      "name": "Claude History",
+      "description": "List your closed Claude Code sessions in the command palette.",
+      "type": "action",
+      "repository": "https://github.com/hermanschutte/rex-claude-history",
+      "author": { "name": "Herman Schutte", "github": "hermanschutte" },
+      "license": "MIT",
+      "platforms": ["macos", "linux"]
+    },
+    {
+      "id": "diffdeck",
+      "name": "DiffDeck",
+      "description": "Git changes in a pane.",
+      "type": "action",
+      "repository": "https://github.com/sab1tm/rex-diffdeck",
+      "author": { "name": "sab1tm", "github": "sab1tm" },
+      "license": "MIT",
+      "platforms": ["macos", "linux"]
+    },
+    {
+      "id": "rexstage",
+      "name": "RexStage",
+      "description": "Stage manager for Rex.",
+      "type": "action",
+      "repository": "https://github.com/wuyuxiangX/rexstage",
+      "author": { "name": "wuyuxiangX", "github": "wuyuxiangX" },
+      "license": "MIT",
+      "platforms": ["macos"]
+    },
+    {
+      "id": "fixture-newcomer",
+      "name": "Fixture Newcomer",
+      "description": "A plugin Nex has not looked at.",
+      "type": "action",
+      "repository": "https://github.com/example/fixture-newcomer",
+      "author": { "name": "Example", "github": "example" },
+      "license": "MIT"
+    },
+    {
+      "id": "fixture-windows-only",
+      "name": "Fixture Windows Only",
+      "description": "Only for Windows.",
+      "type": "action",
+      "repository": "https://github.com/example/fixture-windows-only",
+      "author": { "name": "Example", "github": "example" },
+      "license": "MIT",
+      "platforms": ["windows"]
+    }
+  ]
+}

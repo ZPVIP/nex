@@ -119,6 +119,82 @@ function rex.call(method, params)
   return host(kind, params)
 end
 
+-- rex.invoke runs an action here, or (in a script, which has none of
+-- init.lua's) the app's.
+function rex.invoke(name, args)
+  local a = actions[name]
+  if a then
+    local ok, r = pcall(a.spec.run, { session_id = rex.session_id, block_id = rex.block_id, origin = "invoke" }, args or {})
+    if ok then return r end
+    return nil, tostring(r)
+  end
+  if not rex.args then return nil, "There is no action named " .. tostring(name) end
+  local r = N.invoke(tostring(name), { session_id = rex.session_id, block_id = rex.block_id, origin = "invoke" }, args or {})
+  if r.error ~= nil then return nil, r.error end
+  return r.value
+end
+
+-- Scripts run with `rex do`: rex.args is set for them, and only they have
+-- timers, sleep and stop, as in Rex.
+local timers = {}
+
+local function timer(seconds, fn, every)
+  if type(seconds) ~= "number" or type(fn) ~= "function" then
+    error("needs a number of seconds and a function", 3)
+  end
+  local t = { at = N.now() + seconds, fn = fn, every = every and math.max(seconds, 0.01) or nil }
+  timers[#timers + 1] = t
+  return { cancel = function() t.dead = true end }
+end
+
+function __nex_script(args, block_id)
+  rex.args = args or {}
+  rex.block_id = block_id
+  rex.after = function(seconds, fn) return timer(seconds, fn, false) end
+  rex.every = function(seconds, fn) return timer(seconds, fn, true) end
+  rex.sleep = function(seconds) N.sleep(tonumber(seconds) or 0) end
+  rex.stop = function(code)
+    __nex_stopped = math.floor(tonumber(code) or 0)
+    error("__nex_stop__", 0)
+  end
+  local warned = {}
+  rex.on = function(event, fn)
+    if type(fn) ~= "function" then error("rex.on needs an event name and a function", 2) end
+    if not warned[event] then
+      warned[event] = true
+      N.log("warn", "Nex does not send " .. tostring(event) .. " events yet; this handler will not run")
+    end
+  end
+  rex.wait = function(event, filter, timeout)
+    if type(filter) == "number" then timeout = filter end
+    if type(timeout) ~= "number" then
+      return nil, "Nex does not send " .. tostring(event) .. " events yet"
+    end
+    N.sleep(timeout)
+    return nil, "timeout"
+  end
+end
+
+-- After the script's body: runs its timers, soonest first, until none is left.
+function __nex_loop()
+  while true do
+    local soonest
+    for i = #timers, 1, -1 do
+      local t = timers[i]
+      if t.dead then
+        table.remove(timers, i)
+      elseif not soonest or t.at < soonest.at then
+        soonest = t
+      end
+    end
+    if not soonest or (__nex_alive and not __nex_alive()) then return end
+    local wait = soonest.at - N.now()
+    if wait > 0 then N.sleep(wait) end
+    if soonest.every then soonest.at = soonest.at + soonest.every else soonest.dead = true end
+    soonest.fn()
+  end
+end
+
 function __nex_run(name, ctx, args)
   local a = actions[name]
   if not a then error("There is no action named " .. tostring(name), 0) end

@@ -10,6 +10,7 @@
 
 pub mod manage;
 pub mod secret;
+pub mod serve;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -29,6 +30,8 @@ const PRELUDE: &str = include_str!("rex.lua");
 /// Messages to the plugin thread.
 enum Msg {
     Run { name: String, ctx: Json, args: Json },
+    /// `rex do <action>`: runs it and answers with what it returned.
+    Do { name: String, ctx: Json, args: Json, reply: mpsc::Sender<Result<Json, String>> },
     Reload,
 }
 
@@ -86,6 +89,7 @@ pub fn start(events: UnboundedSender<Json>) {
         .spawn(move || thread_main(rx))
         .expect("plugin thread");
     *rt = Some(Runtime { tx });
+    serve::start();
 }
 
 fn send(msg: Msg) {
@@ -105,6 +109,52 @@ pub fn reload() {
 
 pub fn run(name: String, ctx: Json, args: Json) {
     send(Msg::Run { name, ctx, args });
+}
+
+/// Runs action `name` and waits for what it returns (`rex do`).
+///
+/// While the plugin thread waits in `rex.exec`, the program it runs may
+/// itself run `rex do`: the request then goes to [`NESTED`], which that
+/// wait serves, instead of the queue the busy thread would never reach.
+pub fn invoke(name: String, ctx: Json, args: Json) -> Result<Json, String> {
+    let (reply, rx) = mpsc::channel();
+    {
+        let mut nested = NESTED.lock().unwrap();
+        if nested.depth > 0 {
+            nested.queue.push(Msg::Do { name, ctx, args, reply });
+        } else {
+            drop(nested);
+            send(Msg::Do { name, ctx, args, reply });
+        }
+    }
+    rx.recv().unwrap_or_else(|_| Err("Nex's plugins are not running".into()))
+}
+
+/// `rex do` requests that arrive while the plugin thread is in `rex.exec`.
+struct Nested {
+    /// How many `rex.exec` calls the plugin thread is waiting in.
+    depth: usize,
+    queue: Vec<Msg>,
+}
+
+static NESTED: Mutex<Nested> = Mutex::new(Nested { depth: 0, queue: Vec::new() });
+
+fn is_plugin_thread() -> bool {
+    std::thread::current().name() == Some("nex-plugins")
+}
+
+/// Runs the `rex do` requests waiting in [`NESTED`] on this Lua.
+fn serve_nested(lua: &Lua) {
+    let queue = std::mem::take(&mut NESTED.lock().unwrap().queue);
+    for msg in queue {
+        if let Msg::Do { name, ctx, args, reply } = msg {
+            let _ = reply.send(do_action(lua, &name, &ctx, &args));
+        }
+    }
+}
+
+fn do_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> Result<Json, String> {
+    call_action(lua, name, ctx, args).and_then(|v| from_lua(lua, v)).map_err(|e| message(&e))
 }
 
 /// The app's answer to host call `id`: `{ value }` or `{ error }`.
@@ -133,6 +183,9 @@ fn thread_main(rx: mpsc::Receiver<Msg>) {
                     if let Err(e) = run_action(&lua, &name, &ctx, &args) {
                         emit(json!({ "type": "error", "action": name, "message": message(&e) }));
                     }
+                }
+                Ok(Msg::Do { name, ctx, args, reply }) => {
+                    let _ = reply.send(do_action(&lua, &name, &ctx, &args));
                 }
                 Ok(Msg::Reload) => break,
                 Err(_) => return,
@@ -167,9 +220,13 @@ fn from_lua(lua: &Lua, v: Value) -> mlua::Result<Json> {
 }
 
 fn run_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> mlua::Result<()> {
+    call_action(lua, name, ctx, args).map(drop)
+}
+
+/// Runs an action and gives back what it returned.
+fn call_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> mlua::Result<Value> {
     let run: Function = lua.globals().get("__nex_run")?;
-    run.call::<Value>((name, to_lua(lua, ctx)?, to_lua(lua, args)?))?;
-    Ok(())
+    run.call::<Value>((name, to_lua(lua, ctx)?, to_lua(lua, args)?))
 }
 
 /// Sets up `rex`, runs init.lua, loads the plugins Nex manages and reports
@@ -316,7 +373,43 @@ fn install(lua: &Lua, dir: &std::path::Path) -> mlua::Result<()> {
         lua.create_function(|lua, (argv, opts): (Value, Value)| {
             let argv = from_lua(lua, argv)?;
             let opts = from_lua(lua, opts)?;
-            let r = exec(&argv, &opts).map_err(mlua::Error::RuntimeError)?;
+            let r = if is_plugin_thread() {
+                NESTED.lock().unwrap().depth += 1;
+                let r = exec_polling(&argv, &opts, &mut || serve_nested(lua));
+                NESTED.lock().unwrap().depth -= 1;
+                // One that came in as the wait ended.
+                serve_nested(lua);
+                r
+            } else {
+                exec(&argv, &opts)
+            };
+            to_lua(lua, &r.map_err(mlua::Error::RuntimeError)?)
+        })?,
+    )?;
+    n.set(
+        "now",
+        lua.create_function(|_, ()| {
+            static T0: OnceLock<Instant> = OnceLock::new();
+            Ok(T0.get_or_init(Instant::now).elapsed().as_secs_f64())
+        })?,
+    )?;
+    n.set(
+        "sleep",
+        lua.create_function(|_, secs: f64| {
+            if secs.is_finite() && secs > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(secs.min(86_400.0)));
+            }
+            Ok(())
+        })?,
+    )?;
+    n.set(
+        "invoke",
+        lua.create_function(|lua, (name, ctx, args): (String, Value, Value)| {
+            let (ctx, args) = (from_lua(lua, ctx)?, from_lua(lua, args)?);
+            let r = match invoke(name, ctx, args) {
+                Ok(v) => json!({ "value": v }),
+                Err(e) => json!({ "error": e }),
+            };
             to_lua(lua, &r)
         })?,
     )?;
@@ -344,6 +437,11 @@ fn host_call(kind: &str, params: Json) -> Json {
 /// `{ ok, code, stdout, stderr }`. Options: `cwd`, `env` (a `false` value
 /// unsets), `stdin`, `timeout` (seconds).
 pub fn exec(argv: &Json, opts: &Json) -> Result<Json, String> {
+    exec_polling(argv, opts, &mut || {})
+}
+
+/// [`exec`], calling `poll` while it waits.
+fn exec_polling(argv: &Json, opts: &Json, poll: &mut dyn FnMut()) -> Result<Json, String> {
     let args: Vec<String> = match argv {
         Json::Array(a) => a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect(),
         Json::String(s) if cfg!(windows) => vec!["cmd".into(), "/C".into(), s.clone()],
@@ -355,6 +453,10 @@ pub fn exec(argv: &Json, opts: &Json) -> Result<Json, String> {
     };
     let mut cmd = Command::new(program);
     cmd.args(rest).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Programs plugins run find Nex's `rex` first, as in a pane.
+    if let Some(dir) = serve::rex_dir() {
+        cmd.env("PATH", nex_core::paths::path_with_first(dir));
+    }
     if let Some(cwd) = opts.get("cwd").and_then(Json::as_str) {
         cmd.current_dir(cwd);
     }
@@ -405,6 +507,7 @@ pub fn exec(argv: &Json, opts: &Json) -> Result<Json, String> {
                     timed_out = true;
                     break child.wait().ok();
                 }
+                poll();
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(e) => return Err(e.to_string()),

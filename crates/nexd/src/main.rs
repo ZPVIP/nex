@@ -6,6 +6,7 @@
 //! nexd --rex-listen EP also accept Rex clients on EP (`unix://PATH` or `HOST:PORT`)
 //! nexd --status        say whether a server runs, and where
 //! nexd --stop          ask the running server to stop (its programs end)
+//! nexd rex …           Nex's `rex` command for Rex plugins (see rex.rs)
 //! ```
 //!
 //! A local client starts it on demand (`--detach-child`) when none runs; it
@@ -16,8 +17,14 @@ use nex_core::paths;
 use nex_core::proto::Request;
 use nex_core::server::{self, ServerConfig};
 
+mod rex;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `nexd rex …`: Nex's `rex` command (see rex.rs).
+    if args.first().is_some_and(|a| a == "rex") {
+        rex::main(args[1..].to_vec());
+    }
     let mut config = ServerConfig::default();
     let mut i = 0;
     while i < args.len() {

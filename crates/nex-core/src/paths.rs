@@ -74,3 +74,104 @@ pub fn write_shell(command: Option<&[String]>) -> std::io::Result<()> {
         },
     }
 }
+
+/// Where the app's plugin runtime says how to reach it (`rex do`): written
+/// by the app, read by `nexd rex`. Only the user can read the file.
+pub fn plugins_file() -> PathBuf {
+    home().join("plugins.json")
+}
+
+/// The folder that holds Nex's `rex` command. Panes and the programs
+/// plugins run get it first on their PATH; it is never added to the
+/// system's PATH, so a real Rex elsewhere is unaffected.
+pub fn rex_bin_dir() -> PathBuf {
+    home().join("bin")
+}
+
+/// `nexd`: this program when it is `nexd`, else the one beside it (the app
+/// bundles both).
+pub fn nexd_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_string_lossy().to_lowercase();
+    if stem == "nexd" {
+        return Some(exe);
+    }
+    let sibling = exe.with_file_name(if cfg!(windows) { "nexd.exe" } else { "nexd" });
+    sibling.is_file().then_some(sibling)
+}
+
+/// Makes `rex` in [`rex_bin_dir`] run `nexd rex` and returns the folder,
+/// or `None` when there is no `nexd` to run.
+pub fn install_rex_command() -> Option<PathBuf> {
+    install_rex_command_in(&rex_bin_dir(), &nexd_exe()?).ok()
+}
+
+pub fn install_rex_command_in(
+    dir: &std::path::Path,
+    nexd: &std::path::Path,
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(windows)]
+    {
+        let script = format!("@\"{}\" rex %*\r\n", nexd.display().to_string().replace('%', "%%"));
+        let path = dir.join("rex.cmd");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(script.as_str()) {
+            std::fs::write(&path, script)?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A script, not a link: `nexd` moves when the app updates, and the
+        // script names it by its path each time it is written.
+        let script = format!(
+            "#!/bin/sh\nexec '{}' rex \"$@\"\n",
+            nexd.display().to_string().replace('\'', r"'\''")
+        );
+        let path = dir.join("rex");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(script.as_str()) {
+            let tmp = dir.join(format!(".rex.{}", std::process::id()));
+            std::fs::write(&tmp, &script)?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::rename(tmp, &path)?;
+        }
+    }
+    Ok(dir.to_path_buf())
+}
+
+/// `PATH` with `dir` first (once).
+pub fn path_with_first(dir: &std::path::Path) -> std::ffi::OsString {
+    let mut parts = vec![dir.to_path_buf()];
+    if let Some(path) = std::env::var_os("PATH") {
+        parts.extend(std::env::split_paths(&path).filter(|p| p != dir));
+    }
+    std::env::join_paths(parts).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn rex_command_runs_nexd_rex() {
+        let dir = std::env::temp_dir().join(format!("nex-rex-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_rex_command_in(&dir, std::path::Path::new("/bin/echo")).unwrap();
+        let out = std::process::Command::new(dir.join("rex"))
+            .args(["do", "a b"])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "rex do a b\n");
+    }
+
+    #[test]
+    fn path_puts_the_folder_first_once() {
+        let dir = std::path::Path::new("/opt/nex-test-bin");
+        let path = path_with_first(dir);
+        let parts: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(parts[0], dir);
+        assert_eq!(parts.iter().filter(|p| *p == dir).count(), 1);
+    }
+}

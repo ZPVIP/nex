@@ -378,6 +378,14 @@ impl State {
         cmd.env("TERM_PROGRAM_VERSION", VERSION);
         cmd.env("NEX_PANE_ID", id.to_string());
         cmd.env("NEX", "1");
+        // Nex's `rex` command, for Rex plugins' programs (`rex do …`).
+        // A local server only: the command talks to this machine's app.
+        if self.config.publish_endpoint
+            && let Some(dir) = rex_command_dir()
+        {
+            cmd.env("PATH", crate::paths::path_with_first(dir));
+            cmd.env("REX_BLOCK", id.to_string());
+        }
         let child = pair
             .slave
             .spawn_command(cmd)
@@ -1394,6 +1402,12 @@ fn allow_ctrl_c() {
 
 #[cfg(not(windows))]
 fn allow_ctrl_c() {}
+
+/// The folder with Nex's `rex` command, made once per server.
+fn rex_command_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(crate::paths::install_rex_command).as_ref()
+}
 
 pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
     allow_ctrl_c();

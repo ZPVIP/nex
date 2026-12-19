@@ -272,7 +272,14 @@ fn call_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> mlua::Result<V
 /// Sets up `rex`, runs init.lua, loads the plugins Nex manages and reports
 /// what they registered.
 fn load(lua: &Lua) -> Json {
-    load_from(lua, &config_dir())
+    let dir = config_dir();
+    // Rex plugins keep their files in Rex's config folder beside ours
+    // (rex-routines locks `~/.config/rex/routines.json` with a mkdir), which
+    // Rex makes on install and a Mac without Rex doesn't have.
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent.join("rex"));
+    }
+    load_from(lua, &dir)
 }
 
 fn load_from(lua: &Lua, dir: &std::path::Path) -> Json {

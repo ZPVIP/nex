@@ -48,11 +48,18 @@ fn walk(layout: &Layout, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
 }
 
 /// Splits `pane`, placing `new` toward `direction` with `share` of the
-/// space. `aspect` is the pane's width over height in points, for `Auto`.
+/// space. `Auto` splits across the pane's parent split, so repeated splits
+/// alternate between side by side and stacked; a pane alone in its tab
+/// splits along its longer side (`aspect` is its width over height).
 pub fn split(layout: &mut Layout, pane: PaneId, new: PaneId, direction: SplitDirection, share: f32, aspect: f32) -> bool {
     let direction = match direction {
         SplitDirection::Auto => {
-            if aspect >= 1.0 {
+            let wide = match parent_axis(layout, pane) {
+                Some(Axis::Horizontal) => false,
+                Some(Axis::Vertical) => true,
+                None => aspect >= 1.0,
+            };
+            if wide {
                 SplitDirection::Right
             } else {
                 SplitDirection::Down
@@ -69,6 +76,19 @@ pub fn split(layout: &mut Layout, pane: PaneId, new: PaneId, direction: SplitDir
         SplitDirection::Auto => unreachable!(),
     };
     split_in(layout, pane, new, axis, after, share)
+}
+
+/// The axis of the split that directly holds `pane`, if any.
+fn parent_axis(layout: &Layout, pane: PaneId) -> Option<Axis> {
+    match layout {
+        Layout::Pane(_) => None,
+        Layout::Split { axis, children } => {
+            if children.iter().any(|(_, c)| matches!(c, Layout::Pane(id) if *id == pane)) {
+                return Some(*axis);
+            }
+            children.iter().find_map(|(_, c)| parent_axis(c, pane))
+        }
+    }
 }
 
 fn split_in(layout: &mut Layout, pane: PaneId, new: PaneId, axis: Axis, after: bool, share: f32) -> bool {
@@ -429,5 +449,27 @@ mod tests {
         let mut l = Layout::Pane(1);
         split(&mut l, 1, 2, SplitDirection::Auto, 0.5, 0.5);
         assert!(matches!(l, Layout::Split { axis: Axis::Vertical, .. }));
+    }
+
+    #[test]
+    fn auto_alternates_against_parent() {
+        let at = |l: &Layout, id: PaneId| rects(l, Rect::UNIT).into_iter().find(|(p, _)| *p == id).unwrap().1;
+        // [1 | 2]: the right pane is in a side-by-side split, so Auto
+        // stacks it, half and half, however wide it is.
+        let mut l = Layout::Pane(1);
+        split(&mut l, 1, 2, SplitDirection::Right, 0.5, 1.0);
+        split(&mut l, 2, 3, SplitDirection::Auto, 0.5, 2.0);
+        assert_eq!((at(&l, 2).w, at(&l, 2).h), (0.5, 0.5));
+        assert_eq!((at(&l, 3).w, at(&l, 3).h), (0.5, 0.5));
+        // The bottom right pane is in a stack: Auto goes side by side,
+        // however tall it is.
+        split(&mut l, 3, 4, SplitDirection::Auto, 0.5, 0.3);
+        assert_eq!((at(&l, 3).w, at(&l, 3).h), (0.25, 0.5));
+        assert_eq!((at(&l, 4).w, at(&l, 4).h), (0.25, 0.5));
+        // Pressing again keeps alternating: stacked, then side by side.
+        split(&mut l, 4, 5, SplitDirection::Auto, 0.5, 2.0);
+        assert_eq!((at(&l, 5).w, at(&l, 5).h), (0.25, 0.25));
+        split(&mut l, 5, 6, SplitDirection::Auto, 0.5, 0.3);
+        assert_eq!((at(&l, 6).w, at(&l, 6).h), (0.125, 0.25));
     }
 }

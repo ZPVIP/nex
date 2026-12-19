@@ -88,3 +88,31 @@ test("pressing a pane header's free space past its title moves no pane", async (
   const after = app.layout(`id:pane-header >> nth=${last}`)!;
   expect(Math.abs(after.x - header.x) < 2 && Math.abs(after.y - header.y) < 2).toBe(true);
 });
+
+test("a pane lights as its drag starts", async () => {
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 1302,
+    height: 760,
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, keymap: "default", sidebarVisible: false, revision: 4 }) },
+  });
+  await app.waitFor("id:tab-0", { timeout: 20000 });
+  const panes = app.count("id:pane-header");
+  await app.press("label:Split Right (Ctrl+Shift+D) >> nth=0");
+  await app.waitUntil(() => app.count("id:pane-header") === Math.max(2, panes + 1), { timeout: 10000 });
+  const last = app.count("id:pane-header") - 1;
+  const header = app.layout(`id:pane-header >> nth=${last}`)!;
+  // A short drag that stays on the dragged pane: it is the one lit.
+  await app.dragAndHold(`id:pane-title >> nth=${last}`, { x: 0, y: 60 }, { hold: 150 });
+  const lit = app.layout("id:pane-dock-highlight");
+  await app.drop();
+  if (!lit) throw new Error("no highlight while dragging");
+  // All of the dragged pane (its frame, 3 pt in), not a half of another.
+  if (Math.abs(lit.x - header.x) > 6 || Math.abs(lit.width - header.width) > 8 || lit.height < 200) {
+    throw new Error(`the dragged pane is not the one lit: ${JSON.stringify({ lit, header })}`);
+  }
+  // Dropped on itself: it stays where it was.
+  await app.wait(300);
+  const after = app.layout(`id:pane-header >> nth=${last}`)!;
+  expect(Math.abs(after.x - header.x) < 2 && Math.abs(after.y - header.y) < 2).toBe(true);
+});

@@ -8,3 +8,6 @@ NEX_SOURCE_ROOT = { value = ".", relative = true }
 
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+
+[target.aarch64-pc-windows-msvc]
+linker = "rust-lld"

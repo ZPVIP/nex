@@ -5,6 +5,7 @@
 # The archives carry no version, so `releases/latest/download/<archive>` always resolves:
 #
 # - `nex-windows-x86_64.zip`
+# - `nex-windows-aarch64.zip`
 # - `nex-macos-aarch64.tar.gz`
 # - `nex-linux-x86_64.tar.gz`
 name: Release
@@ -47,7 +48,14 @@ jobs:
         include:
           - os: windows-latest
             platform: windows
+            arch: x86_64
+            conpty: x64
             asset: nex-windows-x86_64.zip
+          - os: windows-11-arm
+            platform: windows
+            arch: aarch64
+            conpty: arm64
+            asset: nex-windows-aarch64.zip
           - os: macos-15
             platform: macos
             asset: nex-macos-aarch64.tar.gz
@@ -69,7 +77,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform }}-nsh-${{ steps.nsh.outputs.cachekey }}
+          key: ${{ matrix.platform }}-${{ matrix.arch || 'default' }}-nsh-${{ steps.nsh.outputs.cachekey }}
           # Only main's cache is read by others.
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runner, most of the time here, from .nsh/rust-describe into ./target.
@@ -117,10 +125,10 @@ jobs:
               nsh package --target windows -o "$out" "${args[@]}"
               cp crates/nexd/target/release/nexd.exe "$out/Nex/"
               # The current ConPTY beside Nex.exe and nexd.exe (see the script).
-              scripts/fetch-conpty.sh "$out/Nex" x64
+              scripts/fetch-conpty.sh "$out/Nex" "${{ matrix.conpty }}"
               (cd "$out" && 7z a -tzip "$GITHUB_WORKSPACE/dist/$ASSET" Nex > /dev/null)
               # The updater's archive: named with its version (update-manifest).
-              cp "dist/$ASSET" "dist/Nex-$version-windows-x86_64.zip"
+              cp "dist/$ASSET" "dist/Nex-$version-windows-${{ matrix.arch }}.zip"
               ;;
             macos)
               nsh package --target macos --arch aarch64 --sign - -o "$out" "${args[@]}"

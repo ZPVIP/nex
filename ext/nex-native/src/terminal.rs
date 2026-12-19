@@ -1430,18 +1430,15 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
     // for a moment (a drag of a split's edge lays out every frame).
     let pending_size: Rc<Cell<Option<(u16, u16)>>> = Rc::new(Cell::new(None));
     let size_timer: Rc<Cell<Option<Spawned<()>>>> = Rc::new(Cell::new(None));
-    let on_layout = {
+    // The cells a size fits, with the font and padding as they are now.
+    let fit: Rc<dyn Fn(f32, f32)> = {
         let v = v.clone();
         let term = term.clone();
-        move |b: &Bounds<Points>| {
-            v.size.set((b.size.width.0, b.size.height.0));
-            if (v.view_h.get_untracked() - b.size.height.0).abs() > 0.5 {
-                v.view_h.set(b.size.height.0);
-            }
+        Rc::new(move |w: f32, h: f32| {
             let m = v.metrics.get_untracked();
             let (px_, py_) = v.pad.get_untracked();
-            let cols = (((b.size.width.0 - 2.0 * px_) / m.cell_w).floor() as i32).clamp(2, 1000) as u16;
-            let rows = (((b.size.height.0 - 2.0 * py_) / m.line_h).floor() as i32).clamp(1, 500) as u16;
+            let cols = (((w - 2.0 * px_) / m.cell_w).floor() as i32).clamp(2, 1000) as u16;
+            let rows = (((h - 2.0 * py_) / m.line_h).floor() as i32).clamp(1, 500) as u16;
             let first = pending_size.get().is_none() && term().requested.get() == (0, 0);
             let same = pending_size.replace(Some((cols, rows))) == Some((cols, rows));
             if same && term().requested.get() == (cols, rows) {
@@ -1465,8 +1462,32 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
                     timer.cancel();
                 }
             }
+        })
+    };
+    let on_layout = {
+        let v = v.clone();
+        let fit = fit.clone();
+        move |b: &Bounds<Points>| {
+            v.size.set((b.size.width.0, b.size.height.0));
+            if (v.view_h.get_untracked() - b.size.height.0).abs() > 0.5 {
+                v.view_h.set(b.size.height.0);
+            }
+            fit(b.size.width.0, b.size.height.0);
         }
     };
+    // A new font size, family or padding fits a different number of cells in
+    // the same bounds, and lays nothing out again: ask for them here.
+    {
+        let v = v.clone();
+        effect(move || {
+            v.metrics.with(|_| ());
+            v.pad.get();
+            let (w, h) = v.size.get();
+            if w > 0.0 && h > 0.0 {
+                untracked(|| fit(w, h));
+            }
+        });
+    }
 
     // How far the rows are shifted between two whole rows, on whole device
     // pixels. Read as a frame is made, so it goes with the rows it was

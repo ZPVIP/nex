@@ -26,7 +26,7 @@ macOS (Apple silicon) and Linux (x86_64):
 curl -fsSL https://huacnlee.github.io/nex/install.sh | sh
 ```
 
-Windows (x86_64), in PowerShell:
+Windows (x86_64 and arm64), in PowerShell:
 
 ```powershell
 irm https://huacnlee.github.io/nex/install.ps1 | iex

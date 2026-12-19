@@ -56,6 +56,55 @@ Type: system UI font (Segoe UI Variable on Windows, SF Pro on macOS) at 13 body 
 
 Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, as Rex uses the system's menus.
 
+## Icons
+
+Nex has four icon families. Each has one job; don't borrow one for another.
+
+| Family | Where | Look |
+|---|---|---|
+| Glyphs | `Icon`, `src/ui/icons.ts` | Lucide, one stroke family, tinted with a token. Toolbar, panes, menus, rows. |
+| Settings tiles | `AppIcon` (`src/ui/form.tsx`, `src/ui/settings-art.ts`) | A 20 pt full-colour tile per Settings category. The rules below. |
+| Program tiles | `ProgramTile` / `TabIconStack` (`src/ui/program-icon.tsx`) | The program in a pane (Claude, Codex, git…) as a framed card in tabs. |
+| App icon | `assets/icons/*.svg` → `assets/icon` (`scripts/render-macos-icons.ts`) | The pixel prompt in five colours on black, graphite or white. |
+
+### Settings tiles
+
+Every tile is a small piece of art, not a glyph on a colour. The set reads as one family because they share an anatomy, and each stays recognisable because no two share a hue or a signature.
+
+**Anatomy** (every new tile; the six View tiles in `form.tsx` have the fill, glyph and signature but not yet the sheen, rim and depth)
+
+- 20 × 20 pt, corner radius 5. Drawn as SVG on a 40-unit canvas (2 units a point) in `settings-art.ts`, or as a View with a gradient in `form.tsx`.
+- **Fill**: a top-to-bottom gradient, lighter at the top. Keep the drop between the two stops visible (about 10–30% lightness); a flat fill is not a tile.
+- **Sheen and rim**: white from 22% to 0 over the upper half, and a 0.5 pt white hairline at 14% inside the edge. `tile()` in `settings-art.ts` draws both.
+- **Glyph**: 12 pt, centred, stroke 2.25 on Lucide's 24-unit grid, or our own drawing. White on saturated tiles, dark on light ones (General, Developer), a colour on dark ones (Terminal, Plugins).
+- **Depth under the glyph**: a 0.5 pt drop of the glyph in a darker shade of the tile (white glyphs) or a light one (dark glyphs), at 35–45%.
+- **One signature**: the detail that makes the tile its own. Examples: Interface's traffic lights, Themes' colour wheel, Terminal's green prompt on near-black, Plugins' lit gradient glyph and halo, Remote Hosts' "connected" light.
+
+**The set today** (same in dark and light appearances)
+
+| Category | Fill (top → bottom) | Glyph | Signature |
+|---|---|---|---|
+| General | silver `#c3d2dc` → `#7590a8` | gear, dark `#26313c` | the one cool metal tile |
+| Interface | graphite `#3b3c3f` → `#151516` | our window drawing | red / yellow / green lights, two panes |
+| Themes | conic of `chart-1…5` | palette, white | colour wheel |
+| Terminal | green-black `#33432f` → `#141d13` | `>_`, green `#5fd068` | lit prompt on near-black |
+| Shortcuts | grey `#6b6b6c` → `#39393a` | ⌘, light grey `#c4c6c8` | the neutral key-cap |
+| Notifications | red-orange `#ff7a5a` → `#ff3a22` | bell, white | the only red |
+| Plugins | graphite `#3b3c40` → `#1b1c1f` | puzzle, pink `#ff5cb0` → violet `#a95cff` → blue `#3d8bff` | gradient glyph over a halo of itself |
+| Remote Hosts | magenta `#d64dfe` → `#ab00ff` | globe, white | mint `#4cf2b8` light at the top right, cut out of the tile |
+| Developer | amber `#ffd866` → `#f59c12` | hammer, dark brown `#4a2a00` | the only warm light tile; light depth line under a dark glyph |
+
+Rex is the reference for Interface, Themes, Terminal, Shortcuts, Notifications, Plugins (Rex's Integrations) and Remote Hosts. Developer departs from Rex's blue-grey because General, which Rex doesn't have, owns that hue. The art tiles' colours are written in `settings-art.ts`, not tokens: like the app icon, a tile is the same in every theme (an exception to rule 1).
+
+**Adding a tile**
+
+1. Pick a hue no tile above uses. Free today: yellow-green, teal / cyan, saturated blue, pink. Two tiles may share graphite only if their glyph colours differ (Interface, Plugins).
+2. Give it one signature from the list: a coloured or gradient glyph, an illustrative glyph of our own (more than one Lucide icon), a second colour mark (light, badge, dot), or a special fill (conic, two-tone). A gradient tile with a plain white Lucide glyph is not enough.
+3. Draw it in `settings-art.ts` with `tile()` and `glyph()`, and add it to the table above.
+4. Check it at 1× and 2× next to its neighbours in a real Settings window, in dark and light, selected and not: it must read at 20 pt and not be mistaken for another tile.
+
+Sub-pages (Tabs, Panes, a plugin's page, the four statuses) use their parent's tile.
+
 ## Motion inventory
 
 Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural ×1.6 with springs, Off = 0). Terminal content never animates, only its cursor.
@@ -78,3 +127,4 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 3. Show only what works: a setting the app does not honor is not shown.
 4. Keyboard first: every action has a command (`src/state/commands.ts`), a default shortcut where Rex has one (⌘ on macOS, Ctrl+Shift elsewhere so Ctrl+letters reach programs), and appears in the Command Palette.
 5. Closing names what ends and defaults to Cancel (Escape and Enter): the program keeps running.
+6. A new Settings category gets its own tile by "Icons ▸ Adding a tile": an unused hue and one signature, never a plain gradient with a white glyph.

@@ -3,9 +3,10 @@
 // separated by inset hairlines, footnotes under cards, and disclosure rows
 // that open a sub-page.
 
-import { Text, View, type JSX } from "nsh";
+import { Image, Text, View, type JSX } from "nsh";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
+import { SETTINGS_ART } from "./settings-art";
 import { color, colorTransition } from "./tokens";
 
 export function Section(props: { title?: string; subtitle?: string; trailing?: JSX.Element; children?: JSX.Element; footnote?: string }) {
@@ -105,8 +106,6 @@ const APP_ICON_FILL: Partial<Record<AppIconTone, () => string>> = {
   terminal: () => `linear-gradient(180deg, ${color("icon-terminal-hi")}, ${color("icon-terminal-lo")})`,
   shortcuts: () => `linear-gradient(180deg, ${color("icon-shortcuts-hi")}, ${color("icon-shortcuts-lo")})`,
   notifications: () => `linear-gradient(180deg, ${color("icon-notifications-hi")}, ${color("icon-notifications-lo")})`,
-  plugins: () => `linear-gradient(180deg, ${color("icon-plugins-hi")}, ${color("icon-plugins-lo")})`,
-  developer: () => `linear-gradient(180deg, ${color("icon-developer-hi")}, ${color("icon-developer-lo")})`,
   general: () => `linear-gradient(180deg, ${color("icon-general-hi")}, ${color("icon-general-lo")})`,
 };
 
@@ -144,6 +143,8 @@ function WindowGlyph() {
 /** Settings' sidebar icon: a 20 pt rounded square in its category's
  * colours with a glyph. */
 export function AppIcon(props: { icon: IconName; tone: AppIconTone }) {
+  const art = SETTINGS_ART[props.tone as keyof typeof SETTINGS_ART];
+  if (art) return <Image src={art} style={{ width: 20, height: 20 }} />;
   const fill = () => APP_ICON_FILL[props.tone];
   // On General's silver tile a dark glyph: a light one was lost on it.
   const glyph = (): IconTone =>

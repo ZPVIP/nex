@@ -436,7 +436,7 @@ mod tests {
             2
         );
         assert!(
-            handle(&json!({ "call": "session.new_layer" }), &mut |_| {}, &|| true)
+            handle(&json!({ "call": "session.swap_blocks" }), &mut |_| {}, &|| true)
                 .unwrap_err()
                 .0
                 .contains("does not support")

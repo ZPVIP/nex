@@ -913,7 +913,7 @@ mod catalog_tests {
         run_action(&lua, "diffnote_open", &json!({ "session_id": 1, "block_id": 7 }), &json!({})).unwrap();
         let seen = h.join().unwrap();
         let p = &seen[3]["params"];
-        assert_eq!(p["window_id"], 3);
+        assert_eq!(p["window_id"], "3");
         assert_eq!(p["bounds"], json!([0, 0, 1, 1]));
         assert_eq!(p["layout"]["block"]["label"], "diffnote:7");
         assert_eq!(p["layout"]["block"]["options"]["command"][0], "/usr/bin/true");
@@ -926,7 +926,7 @@ mod catalog_tests {
         ]);
         run_action(&lua, "diffnote_open", &json!({ "session_id": 1, "block_id": 9 }), &json!({})).unwrap();
         let seen = h.join().unwrap();
-        assert_eq!(seen[2]["params"]["layer_id"], 9);
+        assert_eq!(seen[2]["params"]["layer_id"], "9");
         assert_eq!(seen[2]["params"]["state"], "minimized");
     }
 
@@ -940,7 +940,7 @@ mod catalog_tests {
             ("float_block", json!({ "value": { "layer_id": 4 } })),
         ]);
         lua.load(r#"assert(rex.session.close_layer{ layer_id = 5 })
-                    assert(assert(rex.session.float_block{ block_id = 4 }).layer_id == 4)
+                    assert(assert(rex.session.float_block{ block_id = 4 }).layer_id == "4")
                     local ok, err = rex.session.detach_block{ block_id = 4 }
                     assert(ok == nil and err:find("does not support"))"#)
             .exec()

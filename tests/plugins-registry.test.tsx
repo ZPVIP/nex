@@ -37,7 +37,7 @@ test("the list comes from the registry", async () => {
   expect(app.enabled("id:plugin-install-rex-claude-history")).toBe(true);
   // Unsupported: greyed, with what Nex lacks.
   await app.waitFor("id:plugin-unsupported-rexstage");
-  await app.waitFor("text:Needs the rex command.");
+  await app.waitFor("text:Draws over Rex's own window, so it can't find a Nex pane.");
   expect(app.enabled("id:plugin-install-rexstage")).toBe(false);
   // Not for this system.
   expect(app.count("text:Fixture Windows Only")).toBe(0);

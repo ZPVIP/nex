@@ -143,25 +143,35 @@ const SUPPORTED: Record<string, PluginOverride> = {
     entry: "rex/rextree.lua",
     platforms: ["macos", "linux"],
   },
+  "rex-routines": {
+    name: "Routines",
+    description: "Starts a saved prompt for your coding agent in a tab of each of its projects. By hand only: no schedules or routines view on Nex.",
+    platforms: ["macos", "linux"],
+    fields: [
+      { key: "key", label: "Shortcut", kind: "text", description: "Picks a routine to run.", placeholder: "shift+cmd+r" },
+      { key: "agent", label: "Agent command", kind: "text", description: "{prompt} and {name} are the routine's.", placeholder: "claude --name {name} -- {prompt}" },
+    ],
+  },
 };
 
 const FLOATING = "Needs floating panes.";
-const COMMAND = "Needs the rex command.";
 const SERVER = "Needs Rex's server.";
+// Draws its view in a window of its own, laid over the pane it finds in
+// Rex's window (by Rex's window owner and its session.view layout).
+const OVERLAY = "Draws over Rex's own window, so it can't find a Nex pane.";
 
 /** What Nex lacks for each registry entry it can't run. */
 const REASONS: Record<string, string> = {
   filecmd: FLOATING,
   diffnote: FLOATING,
-  rexphone: COMMAND,
-  "revyl-rex": COMMAND,
-  rexstage: COMMAND,
-  "tuist-rex": COMMAND,
-  "rex-agent-resume": COMMAND,
-  "rex-hostcolor": COMMAND,
-  numpane: COMMAND,
-  "rex-sidebar": COMMAND,
-  "rex-routines": COMMAND,
+  rexphone: OVERLAY,
+  "revyl-rex": OVERLAY,
+  rexstage: OVERLAY,
+  "tuist-rex": "Needs its Node packages built on install (npm ci); its simulator needs Kitty images.",
+  "rex-agent-resume": "Needs Rex's Program Resume (resume.trust rules).",
+  "rex-hostcolor": "Runs as a launchd listener through Rex's rex command; its headers need session.set_block_label.",
+  numpane: "Loads its modules as rext.plugins.numpane.*; its numbers need Rex's Program Resume.",
+  "rex-sidebar": "Needs its installer and renderer build, and Rex's pane events (block_closed, session_view_changed).",
   "rex-fingers": SERVER,
   rexcraft: SERVER,
   "rex-crew": SERVER,
@@ -183,6 +193,7 @@ const BUILT_IN: readonly RegistryPlugin[] = [
   { id: "clickup", name: "ClickUp", description: "", repository: "https://github.com/ssk090/rex-clickup", platforms: ["macos"] },
   { id: "handoff", name: "Agent Handoff", description: "", repository: "https://github.com/clementrog/rex-handoff", platforms: ["macos"] },
   { id: "rex-tree", name: "Rex-tree", description: "", repository: "https://github.com/travelingflwr/rex-tree", platforms: ["macos", "linux"] },
+  { id: "rex-routines", name: "rex-routines", description: "", repository: "https://github.com/hermanschutte/rex-routines", platforms: ["macos", "linux"] },
 ];
 
 /** `owner/repo` from a GitHub URL (or already one). */

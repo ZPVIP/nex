@@ -152,11 +152,22 @@ const SUPPORTED: Record<string, PluginOverride> = {
       { key: "agent", label: "Agent command", kind: "text", description: "{prompt} and {name} are the routine's.", placeholder: "claude --name {name} -- {prompt}" },
     ],
   },
+  filecmd: {
+    name: "File Command",
+    description: "Runs a command of your choice, such as less, on a copied file path in a floating pane.",
+    entry: "filecmd.lua",
+    platforms: ["macos"],
+    fields: [{ key: "key", label: "Shortcut", kind: "text", description: "Picks a command to run on the copied path.", placeholder: "alt+cmd+o" }],
+  },
+  diffnote: {
+    name: "Diffnote",
+    description: "Reviews the focused folder's Git diff in a floating pane, with line comments. Needs the diffnote program (github.com/galihhhp/diffnote).",
+    entry: "rex/diffnote.lua",
+    platforms: ["macos", "linux"],
+    fields: [{ key: "key", label: "Shortcut", kind: "text", description: "Opens diffnote on the focused folder.", placeholder: "cmd+shift+r" }],
+  },
 };
 
-// Nex opens their floating pane, but on macOS (Nex 0.3.0) it takes no
-// clicks or typing: they stay with the pane under it.
-const FLOATING = "Its floating pane doesn't take clicks or typing yet.";
 const SERVER = "Needs Rex's server.";
 // Draws its view in a window of its own, laid over the pane it finds in
 // Rex's window (by Rex's window owner and its session.view layout).
@@ -164,8 +175,6 @@ const OVERLAY = "Draws over Rex's own window, so it can't find a Nex pane.";
 
 /** What Nex lacks for each registry entry it can't run. */
 const REASONS: Record<string, string> = {
-  filecmd: FLOATING,
-  diffnote: FLOATING,
   rexphone: OVERLAY,
   "revyl-rex": OVERLAY,
   rexstage: OVERLAY,
@@ -196,6 +205,8 @@ const BUILT_IN: readonly RegistryPlugin[] = [
   { id: "handoff", name: "Agent Handoff", description: "", repository: "https://github.com/clementrog/rex-handoff", platforms: ["macos"] },
   { id: "rex-tree", name: "Rex-tree", description: "", repository: "https://github.com/travelingflwr/rex-tree", platforms: ["macos", "linux"] },
   { id: "rex-routines", name: "rex-routines", description: "", repository: "https://github.com/hermanschutte/rex-routines", platforms: ["macos", "linux"] },
+  { id: "filecmd", name: "rex-filecmd", description: "", repository: "https://github.com/williamrowell/rex-filecmd", platforms: ["macos"] },
+  { id: "diffnote", name: "Diffnote", description: "", repository: "https://github.com/galihhhp/diffnote", platforms: ["macos", "linux"] },
 ];
 
 /** `owner/repo` from a GitHub URL (or already one). */

@@ -71,6 +71,10 @@ function terminalMenu(pane: number, hasSelection: boolean, at?: { x: number; y: 
   );
 }
 
+/** The pane a press (or a file drop) just went to: its terminal took the
+ * keyboard before the server moved the focus there, so it keeps it. */
+let pressedPane: number | null = null;
+
 function PaneCard(props: {
   id: number;
   tab: TabInfo;
@@ -274,6 +278,11 @@ function PaneCard(props: {
         ref={(r) => {
           ref = r;
           registerTerminal(props.id, r);
+          // A pane focused before its terminal was made (a float just
+          // opened, a pane just floated): the area's focus effect found no
+          // terminal (or the one it left), so take the keyboard now.
+          const free = () => focused() && overlay() == null && find() == null;
+          if (r && untracked(free)) setTimeout(() => untracked(free) && r.focus(), 0);
         }}
         class="flex-1"
         pane={props.id}
@@ -312,13 +321,27 @@ function PaneCard(props: {
         onHover={(e: { hovered: boolean }) => overTerminal.set(e.hovered)}
         accessibilityLabel={`Terminal: ${paneTitle(info())}`}
         onPress={() => {
+          pressedPane = props.id;
           if (!focused()) A.focusPane(props.id);
           if (overlay()) overlay.set(null);
         }}
         onFocusChange={(e) => {
           if (e.focused) terminalFocused.set(props.id);
           else if (terminalFocused() === props.id) terminalFocused.set(null);
-          if (e.focused && !focused()) A.focusPane(props.id);
+          // The keyboard arrived here, but the tab's focused pane is
+          // another: a late focus event from an earlier `focus()`, or a
+          // restore after an overlay. The server's focused pane is the
+          // truth (a press moves it), so the keyboard goes back there.
+          // Moving the server's focus from here instead made a float and
+          // the tiled pane under it trade the keyboard back and forth
+          // without end (#113).
+          if (e.focused && !focused()) {
+            setTimeout(() => {
+              const p = focusedPaneId();
+              if (p == null || p === props.id || pressedPane === props.id) return;
+              if (overlay() == null && find() == null) terminalRef(p)?.focus();
+            }, 0);
+          }
         }}
         onContextMenu={async () => terminalMenu(props.id, !!(await ref?.hasSelection()))}
         onSelectionChange={(e) => selectedPanes.update((m) => ({ ...m, [props.id]: e.selected }))}
@@ -327,7 +350,13 @@ function PaneCard(props: {
         }}
         openLinks={settings().linkHandling !== "neverOpen"}
         onOpenLink={(e) => openLink(e.url)}
-        onFileDrag={(e: { over: boolean }) => filesOver.set(e.over)}
+        onFileDrag={(e: { over: boolean }) => {
+          filesOver.set(e.over);
+          if (e.over) {
+            pressedPane = props.id;
+            if (!focused()) A.focusPane(props.id);
+          }
+        }}
         onSearchResults={(e) => find.update((f) => (f && f.pane === props.id ? { ...f, count: e.count, current: e.current } : f))}
       />
       {/* Where files dragged in will go. */}
@@ -495,6 +524,9 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
   // and nothing else (an overlay, Settings) has it.
   effect(() => {
     const p = focusedPaneId();
+    // The server has answered (or moved the focus itself): a press waits
+    // no longer.
+    pressedPane = null;
     const busy = overlay() != null || find() != null;
     if (p == null || busy) return;
     untracked(() => {

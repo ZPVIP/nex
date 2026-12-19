@@ -290,11 +290,16 @@ function quote(arg: string) {
 }
 
 /** A layout's program, typed into the new pane's shell (so it runs with
- * the person's PATH, and the shell remains when it ends). */
+ * the person's PATH, and the shell remains when it ends, unless the layout
+ * asks the pane to close then). */
 function typedInput(layout: any): string | null {
   const o = block(layout).options ?? {};
-  if (Array.isArray(o.command) && o.command.length) return `${o.command.map((a: unknown) => quote(String(a))).join(" ")}\n`;
-  if (typeof o.command === "string" && o.command) return `${o.command}\n`;
+  // Rex's `exit = { on_completion = true }`: the pane closes when the
+  // command ends. Nex types the command into the pane's shell, so the shell
+  // leaves after it.
+  const end = o.exit?.on_completion ? "; exit\n" : "\n";
+  if (Array.isArray(o.command) && o.command.length) return `${o.command.map((a: unknown) => quote(String(a))).join(" ")}${end}`;
+  if (typeof o.command === "string" && o.command) return `${o.command}${end}`;
   if (typeof o.initial_input === "string" && o.initial_input) return o.initial_input;
   return null;
 }

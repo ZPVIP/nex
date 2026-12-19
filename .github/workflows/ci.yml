@@ -110,12 +110,12 @@ jobs:
           set -euo pipefail
           # Each test file runs against a clean NEX_HOME so embedded server
           # state does not leak across suites. Real-window / screenshot tests
-          # (divider, hover, split-hovered, tint, visual) require `--target` and stay out
-          # of headless CI.
+          # (divider, float-input, hover, split-hovered, tint, visual) require `--target`
+          # and stay out of headless CI.
           for f in App.test.tsx tests/*.test.ts tests/*.test.tsx; do
             [ -e "$f" ] || continue
             case "$f" in
-              tests/divider.test.tsx|tests/hover.test.tsx|tests/split-hovered.test.tsx|tests/tint.test.tsx|tests/visual.test.tsx)
+              tests/divider.test.tsx|tests/float-input.test.tsx|tests/hover.test.tsx|tests/split-hovered.test.tsx|tests/tint.test.tsx|tests/visual.test.tsx)
                 continue
                 ;;
               tests/plugins.test.tsx)

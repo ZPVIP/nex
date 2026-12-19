@@ -1437,6 +1437,16 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         Rc::new(move |w: f32, h: f32| {
             let m = v.metrics.get_untracked();
             let (px_, py_) = v.pad.get_untracked();
+            // Minimizing on Windows reports collapsed (0x0) bounds; skip resizing
+            // so the clamped minimum (2x1) is not sent to the PTY.
+            #[cfg(windows)]
+            if w <= 2.0 * px_ || h <= 2.0 * py_ {
+                pending_size.set(None);
+                if let Some(timer) = size_timer.take() {
+                    timer.cancel();
+                }
+                return;
+            }
             let cols = (((w - 2.0 * px_) / m.cell_w).floor() as i32).clamp(2, 1000) as u16;
             let rows = (((h - 2.0 * py_) / m.line_h).floor() as i32).clamp(1, 500) as u16;
             let first = pending_size.get().is_none() && term().requested.get() == (0, 0);

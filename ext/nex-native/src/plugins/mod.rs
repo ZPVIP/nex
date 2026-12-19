@@ -32,6 +32,8 @@ enum Msg {
     Run { name: String, ctx: Json, args: Json },
     /// `rex do <action>`: runs it and answers with what it returned.
     Do { name: String, ctx: Json, args: Json, reply: mpsc::Sender<Result<Json, String>> },
+    /// A Rex event (`terminal.title_changed`, …) for `rex.on` handlers.
+    Event { name: String, ctx: Json, data: Json },
     Reload,
 }
 
@@ -130,6 +132,38 @@ pub fn invoke(name: String, ctx: Json, args: Json) -> Result<Json, String> {
     rx.recv().unwrap_or_else(|_| Err("Nex's plugins are not running".into()))
 }
 
+/// Scripts (`rex do`) waiting for events, each with its own Lua.
+type Subscriber = mpsc::Sender<(String, Json, Json)>;
+static SUBSCRIBERS: Mutex<Vec<Subscriber>> = Mutex::new(Vec::new());
+
+/// Sends a Rex event to the `rex.on` handlers: init.lua's and running
+/// scripts'. `ctx` is `{ session_id, window_id, block_id }`.
+pub fn event(name: String, ctx: Json, data: Json) {
+    SUBSCRIBERS
+        .lock()
+        .unwrap()
+        .retain(|tx| tx.send((name.clone(), ctx.clone(), data.clone())).is_ok());
+    if RUNTIME.get().is_some_and(|rt| rt.lock().unwrap().is_some()) {
+        send(Msg::Event { name, ctx, data });
+    }
+}
+
+/// Events from now on, for a script that listens (`rex.on`); it stops
+/// getting them once the receiver is dropped.
+fn subscribe() -> mpsc::Receiver<(String, Json, Json)> {
+    let (tx, rx) = mpsc::channel();
+    SUBSCRIBERS.lock().unwrap().push(tx);
+    rx
+}
+
+/// Calls the Lua's `rex.on` handlers for an event. A handler's failure is
+/// logged; what comes back is a script's `rex.stop`.
+fn deliver(lua: &Lua, name: &str, ctx: &Json, data: &Json) -> mlua::Result<()> {
+    use nex_core::rexid::ids_as_text;
+    let f: Function = lua.globals().get("__nex_event")?;
+    f.call::<()>((name, to_lua(lua, &ids_as_text(ctx.clone()))?, to_lua(lua, &ids_as_text(data.clone()))?))
+}
+
 /// `rex do` requests that arrive while the plugin thread is in `rex.exec`.
 struct Nested {
     /// How many `rex.exec` calls the plugin thread is waiting in.
@@ -187,6 +221,11 @@ fn thread_main(rx: mpsc::Receiver<Msg>) {
                 Ok(Msg::Do { name, ctx, args, reply }) => {
                     let _ = reply.send(do_action(&lua, &name, &ctx, &args));
                 }
+                Ok(Msg::Event { name, ctx, data }) => {
+                    if let Err(e) = deliver(&lua, &name, &ctx, &data) {
+                        log::warn!("plugins: {name} handler: {}", message(&e));
+                    }
+                }
                 Ok(Msg::Reload) => break,
                 Err(_) => return,
             }
@@ -226,7 +265,8 @@ fn run_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> mlua::Result<()
 /// Runs an action and gives back what it returned.
 fn call_action(lua: &Lua, name: &str, ctx: &Json, args: &Json) -> mlua::Result<Value> {
     let run: Function = lua.globals().get("__nex_run")?;
-    run.call::<Value>((name, to_lua(lua, ctx)?, to_lua(lua, args)?))
+    let ctx = nex_core::rexid::ids_as_text(ctx.clone());
+    run.call::<Value>((name, to_lua(lua, &ctx)?, to_lua(lua, args)?))
 }
 
 /// Sets up `rex`, runs init.lua, loads the plugins Nex manages and reports
@@ -364,7 +404,7 @@ fn install(lua: &Lua, dir: &std::path::Path) -> mlua::Result<()> {
         "host",
         lua.create_function(|lua, (kind, params): (String, Value)| {
             let params = from_lua(lua, params)?;
-            let answer = host_call(&kind, params);
+            let answer = nex_core::rexid::ids_as_text(host_call(&kind, params));
             to_lua(lua, &answer)
         })?,
     )?;
@@ -668,7 +708,7 @@ mod tests {
             .exec()
             .unwrap();
         run_action(&lua, "a", &json!({ "session_id": 4, "block_id": 9 }), &json!({ "x": "y" })).unwrap();
-        let ok: bool = lua.load(r#"return seen[1] == "y" and seen[2] == 4 and seen[3] == 9 and rex.args == nil and rex.block_id == nil"#).eval().unwrap();
+        let ok: bool = lua.load(r#"return seen[1] == "y" and seen[2] == "4" and seen[3] == "9" and rex.args == nil and rex.block_id == nil"#).eval().unwrap();
         assert!(ok);
         // Outside an action there is no client to queue for.
         let ok: bool = lua.load(r#"return not pcall(rex.client.queue, "session.select", {})"#).eval().unwrap();
@@ -785,11 +825,12 @@ mod catalog_tests {
         ]);
         run_action(&lua, "go", &json!({ "session_id": 1, "block_id": 7 }), &json!({})).unwrap();
         let seen = h.join().unwrap();
-        assert_eq!(seen[0]["params"]["session_id"], 1, "session filled in");
-        assert_eq!(seen[1]["params"]["block_id"], 7);
+        // Ids reach Lua as text, as Rex gives them.
+        assert_eq!(seen[0]["params"]["session_id"], "1", "session filled in");
+        assert_eq!(seen[1]["params"]["block_id"], "7");
         assert_eq!(seen[1]["params"]["method"], "process");
-        assert_eq!(seen[4]["params"]["session_id"], 1);
-        assert_eq!(seen[5]["params"], json!({ "name": "session.select", "args": { "session_id": 5 } }));
+        assert_eq!(seen[4]["params"]["session_id"], "1");
+        assert_eq!(seen[5]["params"], json!({ "name": "session.select", "args": { "session_id": "5" } }));
     }
 
     /// `rex ls` and `rex window new` from a plugin are answered by Nex.
@@ -816,7 +857,7 @@ mod catalog_tests {
         assert_eq!(seen[1]["params"]["session_id"], 3);
         assert_eq!(seen[1]["params"]["window_label"], "Fix it");
         assert_eq!(seen[1]["params"]["layout"]["options"], json!({ "cwd": "/src", "command": ["sh", "-c", "claude --resume x"] }));
-        let ok: bool = lua.load(r#"return result[1] == "src" and result[2] == 11 and result[3] and result[4]:find("could not run rex:") ~= nil"#).eval().unwrap();
+        let ok: bool = lua.load(r#"return result[1] == "src" and result[2] == "11" and result[3] and result[4]:find("could not run rex:") ~= nil"#).eval().unwrap();
         assert!(ok);
     }
 

@@ -191,6 +191,11 @@ impl Store {
         rx.await.unwrap_or_else(|_| Reply::Error("The connection closed before the server answered.".into()))
     }
 
+    /// The text of `pane`'s terminal, if this window has it.
+    pub fn text_of(&self, pane: PaneId) -> Option<String> {
+        self.terms.borrow().get(&pane).map(|t| t.emu.borrow().text())
+    }
+
     /// The terminal of `pane`, made (and attached) on first use.
     pub fn term(&self, pane: PaneId) -> Rc<PaneTerm> {
         if let Some(t) = self.terms.borrow().get(&pane) {

@@ -19,6 +19,7 @@ pub mod layout;
 pub mod osc;
 pub mod paths;
 pub mod proto;
+pub mod rexid;
 pub mod server;
 pub mod shells;
 pub mod status;

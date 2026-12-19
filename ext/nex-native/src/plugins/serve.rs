@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use mlua::{Function, Value};
 use serde_json::{Value as Json, json};
 
-use super::{config_dir, from_lua, host_call, install, invoke, message, new_lua, reload, to_lua};
+use super::{config_dir, deliver, from_lua, host_call, install, invoke, message, new_lua, reload, subscribe, to_lua};
 
 /// The folder with Nex's `rex` command, made once.
 pub fn rex_dir() -> Option<&'static PathBuf> {
@@ -152,6 +152,10 @@ pub fn handle(req: &Json, log: &mut dyn FnMut(&str), alive: &dyn Fn() -> bool) -
         let Some(kind) = call_kind(method) else {
             return Err((format!("Nex does not support {method} yet"), 1));
         };
+        if kind.is_empty() {
+            // Nex has no attaching: every session is reachable.
+            return Ok(json!({ "value": {} }));
+        }
         return host(
             kind,
             req.get("params").cloned().unwrap_or_else(|| json!({})),
@@ -193,15 +197,20 @@ pub fn handle(req: &Json, log: &mut dyn FnMut(&str), alive: &dyn Fn() -> bool) -
 /// The app's side of a Rex method, as `rex.call` maps it.
 fn call_kind(method: &str) -> Option<&'static str> {
     Some(match method {
+        "session.list" => "session_list",
+        "session.describe_block" => "describe_block",
         "session.view" => "view",
         "session.new_layer" => "new_layer",
         "session.float_block" => "float_block",
         "session.set_layer_state" => "set_layer_state",
         "session.close_layer" => "close_layer",
         "session.move_block" => "move_block",
-        "session.list" => "session_list",
         "session.create" => "session_create",
         "session.close_window" => "close_window",
+        "session.select" => "select",
+        "session.attach" | "session.detach" => "",
+        "client.list" => "client_list",
+        "client.perform" => "client_perform",
         "session.list_blocks" => "list_blocks",
         "session.new_split" => "new_split",
         "session.new_window" => "new_window",
@@ -243,13 +252,42 @@ pub fn run_script(
     setup
         .call::<()>((
             to_lua(&lua, args).map_err(fail)?,
-            to_lua(&lua, block).map_err(fail)?,
+            to_lua(&lua, &nex_core::rexid::ids_as_text(json!({ "block_id": block }))["block_id"]).map_err(fail)?,
         ))
         .map_err(fail)?;
+    // Only a script that listens (`rex.on`) gets events.
+    let events = std::cell::RefCell::new(None);
     lua.scope(|scope| {
         // A script's logs go to the `rex do` that runs it.
         let rex: mlua::Table = g.get("rex")?;
         g.set("__nex_alive", scope.create_function(|_, ()| Ok(alive()))?)?;
+        let events = &events;
+        g.set(
+            "__nex_subscribe",
+            scope.create_function(move |_, ()| {
+                events.borrow_mut().get_or_insert_with(subscribe);
+                Ok(())
+            })?,
+        )?;
+        // Waits up to `secs` for events, running their handlers.
+        g.set(
+            "__nex_poll",
+            scope.create_function(move |lua, secs: f64| {
+                let wait = std::time::Duration::from_secs_f64(secs.clamp(0.0, 1.0));
+                let events = events.borrow();
+                let Some(events) = events.as_ref() else {
+                    std::thread::sleep(wait);
+                    return Ok(());
+                };
+                if let Ok((name, ctx, data)) = events.recv_timeout(wait) {
+                    deliver(lua, &name, &ctx, &data)?;
+                    while let Ok((name, ctx, data)) = events.try_recv() {
+                        deliver(lua, &name, &ctx, &data)?;
+                    }
+                }
+                Ok(())
+            })?,
+        )?;
         rex.set(
             "log",
             scope.create_function_mut(|_, (level, text): (Value, Value)| {
@@ -294,6 +332,22 @@ fn show(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `rex api call` and Lua's rex.call know the same methods.
+    #[test]
+    fn call_kind_matches_rex_lua_calls() {
+        let lua = include_str!("rex.lua");
+        let table = &lua[lua.find("local calls = {").unwrap()..];
+        let table = &table[..table.find("\n}").unwrap()];
+        let mut n = 0;
+        for line in table.lines().filter(|l| l.trim_start().starts_with("[\"")) {
+            let mut q = line.split('"');
+            let (method, kind) = (q.nth(1).unwrap(), q.nth(1).unwrap());
+            assert_eq!(call_kind(method), Some(kind), "{method}");
+            n += 1;
+        }
+        assert!(n > 10);
+    }
 
     fn script(code: &str, args: Json) -> (Result<Json, (String, i32)>, Vec<String>) {
         let mut logs = Vec::new();
@@ -366,8 +420,9 @@ mod tests {
     #[test]
     fn wait_times_out_and_on_is_accepted() {
         let (r, _) = script(
-            r#"rex.on("terminal.title_changed", function() end)
+            r#"local h = rex.on("terminal.title_changed", function() end)
                local ev, why = rex.wait("terminal.title_changed", 0.01)
+               h.cancel()
                return why"#,
             json!({}),
         );
@@ -381,7 +436,7 @@ mod tests {
             2
         );
         assert!(
-            handle(&json!({ "call": "session.select" }), &mut |_| {}, &|| true)
+            handle(&json!({ "call": "session.new_layer" }), &mut |_| {}, &|| true)
                 .unwrap_err()
                 .0
                 .contains("does not support")
@@ -396,6 +451,51 @@ mod tests {
         let (a, b) = (token(), token());
         assert_eq!(a.len(), 64);
         assert_ne!(a, b);
+    }
+    #[test]
+    fn scripts_get_events_until_they_stop() {
+        let sender = std::thread::spawn(|| {
+            for n in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                super::super::event(
+                    "test.ticked".into(),
+                    json!({ "block_id": 7, "session_id": 1 }),
+                    json!({ "title": format!("t{n}") }),
+                );
+            }
+        });
+        let (r, logs) = script(
+            r#"local n = 0
+               rex.on("test.ticked", function(ctx, ev)
+                 n = n + 1
+                 rex.log("info", ctx.block_id .. " " .. (n == 1 and "first" or "next"))
+                 if n == 2 then rex.stop(0) end
+               end)
+               rex.on("test.other", function() rex.log("info", "never") end)
+               return "listening""#,
+            json!({}),
+        );
+        sender.join().unwrap();
+        assert_eq!(r.unwrap(), json!({ "value": null }));
+        assert_eq!(logs, ["info: 7 first", "info: 7 next"]);
+    }
+
+    #[test]
+    fn wait_gives_the_matching_event_or_times_out() {
+        let sender = std::thread::spawn(|| {
+            for n in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                super::super::event("test.waited".into(), json!({ "block_id": n % 3 }), json!({ "n": n }));
+            }
+        });
+        let (r, _) = script(
+            r#"local ev = rex.wait("test.waited", { block_id = 2 }, 5)
+               local none, why = rex.wait("test.never", 0.05)
+               return { block = ev and ev.n % 3, none = none == nil, why = why }"#,
+            json!({}),
+        );
+        sender.join().unwrap();
+        assert_eq!(r.unwrap(), json!({ "value": { "block": 2, "none": true, "why": "timeout" } }));
     }
 }
 
@@ -423,7 +523,8 @@ mod end_to_end {
                rex.action{ name = "demo_fail", run = function() error("no ClickUp key", 0) end }
                -- A program the plugin thread waits on runs `rex do` itself.
                rex.action{ name = "demo_nested", run = function(ctx, args)
-                 local r = rex.exec({ args.rex, "do", "demo_list", "id=inner" }, { timeout = 10 })
+                 local r, why = rex.exec({ args.rex, "do", "demo_list", "id=inner" }, { timeout = 10 })
+                 if not r then return tostring(why) end
                  return r.ok and rex.json.decode(r.stdout) or r.stderr
                end }"#,
         )
@@ -432,6 +533,8 @@ mod end_to_end {
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
             std::env::set_var("NEX_HOME", root.join("home"));
+            // A plugin's `rex` runs the first on PATH: this test's.
+            std::env::set_var("PATH", nex_core::paths::path_with_first(&root.join("bin")));
         }
         let (tx, mut rx) = futures_channel::mpsc::unbounded::<Json>();
         super::super::start(tx);
@@ -466,12 +569,12 @@ mod end_to_end {
         assert_eq!(code, 0);
         assert_eq!(
             serde_json::from_str::<Json>(&out).unwrap(),
-            json!({ "tasks": [{ "id": "86abc", "block": 7 }] })
+            json!({ "tasks": [{ "id": "86abc", "block": "7" }] })
         );
         let rex_path = format!("rex={}", bin.join("rex").display());
         let (code, out, err) = rex(&["do", "demo_nested", &rex_path]);
         assert_eq!(code, 0, "{err}");
-        assert_eq!(serde_json::from_str::<Json>(&out).unwrap()["tasks"][0]["id"], "inner");
+        assert_eq!(serde_json::from_str::<Json>(&out).unwrap()["tasks"][0]["id"], "inner", "{out}");
         let (code, _, err) = rex(&["do", "demo_fail"]);
         assert_eq!((code, err.trim()), (1, "rex: no ClickUp key"));
         let (code, out, err) = rex(&[
@@ -491,19 +594,34 @@ mod end_to_end {
         ]);
         assert_eq!(code, 0);
         let out: Json = serde_json::from_str(&out).unwrap();
-        assert_eq!(out["window_id"], 5);
+        // Ids are text, as Rex prints them.
+        assert_eq!(out["window_id"], "5");
         assert_eq!(
             out["asked"]["layout"]["options"]["command"],
             json!(["codex", "hi"])
         );
+        // rex-tree's split, and an API call.
+        let (code, out, err) = rex(&[
+            "split", "-s", "7", "-b", "7", "--split", "left", "--focus=false", "--ratio", "25",
+            "--label", "files", "-c", "/tmp", "--json", "--", "rextree", "/tmp",
+        ]);
+        assert_eq!(code, 0, "{err}");
+        let out: Json = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["block_ids"], json!(["6"]));
+        assert_eq!(out["asked"]["anchor_id"], "7");
+        assert_eq!(out["asked"]["side"], "before");
+        let (code, out, err) = rex(&["api", "call", "-s", "7", "session.describe_block", r#"{"block_id":"7"}"#]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(serde_json::from_str::<Json>(&out).unwrap()["asked"]["block_id"], "7");
         let (code, out, _) = rex(&["config", "check"]);
         assert_eq!(code, 0);
         assert!(
             out.starts_with(&format!("path: {}", config.join("init.lua").display())),
             "{out}"
         );
-        let (code, _, err) = rex(&["capture"]);
+        let (code, _, err) = rex(&["layer", "new"]);
         assert_eq!(code, 2, "{err}");
         let _ = std::fs::remove_dir_all(&root);
     }
+
 }

@@ -123,6 +123,26 @@ const SUPPORTED: Record<string, PluginOverride> = {
       { key: "dir", label: "Folder", kind: "text", description: "Where downloads go.", placeholder: "~/Downloads" },
     ],
   },
+  clickup: {
+    name: "ClickUp",
+    description: "Browse your ClickUp tasks in a side pane, and start one in its own tab.",
+    platforms: ["macos"],
+    fields: [
+      { key: "clickup-api-key", label: "API key", kind: "secret", description: "Kept in the macOS Keychain.", url: "https://app.clickup.com/settings/apps" },
+      ...ISSUE_FIELDS,
+    ],
+  },
+  handoff: {
+    name: "Agent Handoff",
+    description: "When Claude Code or Codex stops, opens another agent in a new tab, briefed on its last reply.",
+    platforms: ["macos"],
+  },
+  "rex-tree": {
+    name: "File Tree",
+    description: "A live file tree beside Claude Code or Codex. Needs the rextree program (brew install travelingflwr/tap/rextree).",
+    entry: "rex/rextree.lua",
+    platforms: ["macos", "linux"],
+  },
 };
 
 const FLOATING = "Needs floating panes.";
@@ -133,9 +153,6 @@ const SERVER = "Needs Rex's server.";
 const REASONS: Record<string, string> = {
   filecmd: FLOATING,
   diffnote: FLOATING,
-  clickup: COMMAND,
-  handoff: COMMAND,
-  "rex-tree": COMMAND,
   rexphone: COMMAND,
   "revyl-rex": COMMAND,
   rexstage: COMMAND,
@@ -163,6 +180,9 @@ const BUILT_IN: readonly RegistryPlugin[] = [
   { id: "rex-claude-history", name: "Claude History", description: "", repository: "https://github.com/hermanschutte/rex-claude-history", platforms: ["macos", "linux"] },
   { id: "rex-worktree", name: "rex-worktree", description: "", repository: "https://github.com/wuyuxiangX/rex-worktree", platforms: ["macos", "linux"] },
   { id: "download", name: "rex-download", description: "", repository: "https://github.com/williamrowell/rex-download", platforms: ["macos"] },
+  { id: "clickup", name: "ClickUp", description: "", repository: "https://github.com/ssk090/rex-clickup", platforms: ["macos"] },
+  { id: "handoff", name: "Agent Handoff", description: "", repository: "https://github.com/clementrog/rex-handoff", platforms: ["macos"] },
+  { id: "rex-tree", name: "Rex-tree", description: "", repository: "https://github.com/travelingflwr/rex-tree", platforms: ["macos", "linux"] },
 ];
 
 /** `owner/repo` from a GitHub URL (or already one). */

@@ -261,6 +261,20 @@ impl Nex {
         plugins::run(name, ctx, JsonValue::Object(Default::default()));
     }
 
+    /// The text of `pane` (scrollback and screen, soft wraps joined), or
+    /// null for a pane this window has not shown.
+    pub fn pane_text(pane: f64) -> Option<String> {
+        let mut text = None;
+        store::store_if_ready(|s| text = s.text_of(pane as u64));
+        text
+    }
+
+    /// Sends a Rex event (`terminal.title_changed`, …) to the plugins'
+    /// `rex.on` handlers. `ctx` is `{ session_id, window_id, block_id }`.
+    pub fn plugin_event(name: String, ctx: JsonValue, data: JsonValue) {
+        plugins::event(name, ctx, data);
+    }
+
     /// Answers host call `id`: `{ value }`, or `{ error }` (`"cancelled"`
     /// when the person backed out).
     pub fn plugin_reply(id: f64, answer: JsonValue) {

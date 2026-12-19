@@ -6,11 +6,11 @@
 // Plugin actions show in the Command Palette and their keys are bound
 // app-wide.
 
-import { computed, signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import { homedir } from "os";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, model, paneInfo, tabOfPane } from "../nex/client";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, model, modelReceived, paneInfo, tabOfPane } from "../nex/client";
 import { layoutPanes, type SplitDirection, type TabInfo } from "../nex/types";
 import { catalogPlugin, type CatalogPlugin } from "./plugin-catalog";
 import { closeOverlay, openPalette, overlay } from "./ui";
@@ -74,6 +74,7 @@ let started = false;
 export async function startPlugins() {
   if (started) return;
   started = true;
+  watchEvents();
   await Nex.startPlugins((e: any) => {
     switch (e?.type) {
       case "state":
@@ -97,6 +98,42 @@ export async function startPlugins() {
         if (e.level === "error" || e.level === "warn") console.warn(`plugin: ${e.message}`);
         break;
     }
+  });
+}
+
+/** Sends Rex's events for what changed in the panes and sessions to the
+ * plugins' `rex.on` handlers. */
+function watchEvents() {
+  let panes = new Map<number, { title: string; cwd: string; program: string; pid: number | null }>();
+  let sessions: Set<number> | null = null;
+  let view = "";
+  effect(() => {
+    // Not the empty model before the server's first one: that would make
+    // every session look new.
+    if (!modelReceived()) return;
+    const m = model();
+    const next = new Map<number, { title: string; cwd: string; program: string; pid: number | null }>();
+    for (const p of m.panes) {
+      const now = { title: p.title, cwd: p.cwd, program: p.program, pid: p.pid };
+      next.set(p.id, now);
+      const was = panes.get(p.id);
+      if (!was) continue;
+      if (was.title === now.title && was.cwd === now.cwd && was.program === now.program && was.pid === now.pid) continue;
+      const where = tabOfPane(p.id);
+      const ctx = { session_id: where?.session.id ?? null, window_id: where?.tab.id ?? null, block_id: p.id };
+      if (was.program !== now.program || was.pid !== now.pid) Nex.pluginEvent("terminal.process_changed", ctx, { foreground: foreground(p.id) });
+      if (was.title !== now.title) Nex.pluginEvent("terminal.title_changed", ctx, { title: now.title, owner: { pid: now.pid } });
+      if (was.cwd !== now.cwd) Nex.pluginEvent("terminal.pwd_changed", ctx, { pwd: now.cwd, owner: { pid: now.pid } });
+    }
+    panes = next;
+    const ids = new Set(m.sessions.map((s) => s.id));
+    if (sessions) for (const s of ids) if (!sessions.has(s)) Nex.pluginEvent("session_created", { session_id: s }, { session_id: s });
+    sessions = ids;
+    const s = currentSession();
+    const tab = currentTab();
+    const v = `${s?.id}:${tab?.id}`;
+    if (view && v !== view) Nex.pluginEvent("client_changed", { session_id: s?.id ?? null }, { client_id: "nex", session_id: s?.id ?? null, window_id: tab?.id ?? null });
+    view = v;
   });
 }
 
@@ -274,7 +311,20 @@ const tiledLayer = (tab: number) => `tiled-${tab}`;
 
 function blockEntry(sessionId: number, t: TabInfo, p: number, layer: string | number) {
   const info = paneInfo(p);
-  return { block_id: p, window_id: t.id, layer_id: layer, session_id: sessionId, label: info?.name ?? null, title: info?.title ?? "", focused: t.focused === p, placed: true };
+  return {
+    block_id: p,
+    window_id: t.id,
+    layer_id: layer,
+    session_id: sessionId,
+    label: info?.name ?? null,
+    title: info?.title ?? "",
+    focused: t.focused === p,
+    placed: true,
+    // Rex's terminal; every Nex pane is one, in its tab.
+    creator_name: "com.superlogical.terminal",
+    placement: "placed",
+    owner: null,
+  };
 }
 
 /** A path a plugin gave for a pane: `~` is the home folder, a relative
@@ -286,6 +336,16 @@ function inPane(cwd: string | null | undefined, path: string): string | null {
   return `${cwd.replace(/\/+$/, "")}/${path}`;
 }
 
+
+/** An id from a plugin: a number, or a Rex program's text ("7"). */
+function num(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
 function blocks(sessionId: number | null) {
   const out: Record<string, unknown>[] = [];
   for (const s of model().sessions) {
@@ -296,6 +356,21 @@ function blocks(sessionId: number | null) {
     }
   }
   return out;
+}
+
+/** Rex's program status records for a pane, from its OSC 7501 activity. */
+function programStatus(id: number) {
+  const info = paneInfo(id);
+  if (!info) return { records: [] };
+  const name = baseName(info.program ?? "");
+  const app = /claude/i.test(name) ? "claude-code" : /codex/i.test(name) ? "codex" : null;
+  if (!app && info.activity === "Idle") return { records: [] };
+  return { records: [{ app, effective_app: app, state: info.activity.toLowerCase(), msg: info.activity_message }] };
+}
+
+function foreground(id: number) {
+  const info = paneInfo(id);
+  return info && { cwd: info.cwd, command: info.program, name: baseName(info.program ?? ""), pid: info.pid };
 }
 
 /** `session.view`: the session's windows and their layers. */
@@ -356,7 +431,7 @@ async function answer(id: number, kind: string, params: any) {
         openPalette({ kind: "plugin", id });
         return;
       case "new_window": {
-        const session = params.session_id ?? currentSession()?.id;
+        const session = num(params.session_id) ?? currentSession()?.id;
         if (session == null) return fail(id, "there is no session");
         const layout = block(params.layout);
         const reply_ = (await Nex.request({ NewTab: { session, cwd: layout.options?.cwd ?? null, after: null, command: null } })) as { Tab?: [number, number] };
@@ -370,7 +445,7 @@ async function answer(id: number, kind: string, params: any) {
         return reply(id, { window_id: tab, block_ids: [pane] });
       }
       case "new_split": {
-        const anchor = params.anchor_id ?? focusedPaneId();
+        const anchor = num(params.anchor_id) ?? focusedPaneId();
         if (anchor == null || !tabOfPane(anchor)) return fail(id, "there is no pane to split");
         const vertical = params.direction === "vertical";
         const before = params.side === "before";
@@ -387,11 +462,15 @@ async function answer(id: number, kind: string, params: any) {
         return reply(id, { block_ids: [r.Pane] });
       }
       case "view": {
-        const v = view(params.session_id ?? null);
-        return v ? reply(id, v) : fail(id, "there is no such session");
+        // The session of the block named (`rex api call -s B`), else this one.
+        const block = num(params.block_id ?? params.scope);
+        const where = block != null ? tabOfPane(block) : undefined;
+        const v = view(num(params.session_id) ?? where?.session.id ?? null);
+        return v ? reply(id, { ...v, window_id: where?.tab.id ?? v.active_window_id }) : fail(id, "there is no such session");
       }
       case "new_layer": {
-        const tab = params.window_id ?? (params.anchor_id != null ? tabOfPane(params.anchor_id)?.tab.id : null) ?? currentTab()?.id;
+        const anchor = num(params.anchor_id);
+        const tab = num(params.window_id) ?? (anchor != null ? tabOfPane(anchor)?.tab.id : null) ?? currentTab()?.id;
         if (tab == null) return fail(id, "there is no window for the layer");
         const layout = block(params.layout);
         const at = (params.focus === false ? focusedPaneId() : null) ?? null;
@@ -404,7 +483,7 @@ async function answer(id: number, kind: string, params: any) {
         return reply(id, { layer_id: r.Pane, block_ids: [r.Pane] });
       }
       case "float_block": {
-        const r = (await Nex.request({ FloatPane: { pane: params.block_id, bounds: bounds(params.bounds) } })) as any;
+        const r = (await Nex.request({ FloatPane: { pane: num(params.block_id), bounds: bounds(params.bounds) } })) as any;
         if (r?.Error) return fail(id, r.Error);
         return reply(id, { layer_id: params.block_id, block_ids: [params.block_id] });
       }
@@ -424,27 +503,66 @@ async function answer(id: number, kind: string, params: any) {
         const vertical = params.direction === "vertical";
         const before = params.side === "before";
         const direction: SplitDirection = vertical ? (before ? "Up" : "Down") : before ? "Left" : "Right";
-        const r = (await Nex.request({ DockPane: { pane: params.block_id, target: params.anchor_block_id ?? params.anchor_id, direction } })) as any;
+        const r = (await Nex.request({ DockPane: { pane: num(params.block_id), target: num(params.anchor_block_id ?? params.anchor_id), direction } })) as any;
         if (r?.Error) return fail(id, r.Error);
         return reply(id, {});
       }
       case "list_blocks":
-        return reply(id, { blocks: blocks(params.session_id ?? null) });
+        return reply(id, { blocks: blocks(num(params.session_id)) });
+      case "describe_block": {
+        const block = num(params.block_id ?? params.scope);
+        const b = blocks(null).find((x) => x.block_id === block);
+        return b ? reply(id, { block: b }) : fail(id, `there is no block ${params.block_id ?? params.scope}`);
+      }
+      case "client_list":
+        return reply(id, { clients: [{ client_id: "nex", info: { kind: "app", name: "Nex" } }] });
+      case "select":
+      case "client_perform": {
+        // `session.select`, directly or as a client's action: shows a tab.
+        const p = kind === "select" ? params : params.args ?? {};
+        if (kind === "client_perform" && params.action !== "session.select") return fail(id, `Nex does not support ${params.action} yet`);
+        const tab = num(p.window_id) ?? model().sessions.find((s) => s.id === num(p.session_id))?.active_tab;
+        if (tab == null) return fail(id, "which window?");
+        const owner = model().sessions.find((s) => s.tabs.some((t) => t.id === tab));
+        if (owner) currentSessionId.set(owner.id);
+        await A.selectTab(tab);
+        return reply(id, {});
+      }
       case "block_close":
-        await Nex.request({ ClosePane: { pane: params.block_id } });
+        await Nex.request({ ClosePane: { pane: num(params.block_id) } });
         return reply(id, {});
-      case "focus_block":
-        await Nex.request({ FocusPane: { pane: params.block_id } });
+      case "focus_block": {
+        const pane = num(params.block_id);
+        const where = pane != null ? tabOfPane(pane) : undefined;
+        if (!where) return fail(id, `there is no block ${params.block_id}`);
+        await A.selectTab(where.tab.id);
+        await Nex.request({ FocusPane: { pane } });
         return reply(id, {});
+      }
+      case "send_text": {
+        const pane = num(params.block_id);
+        if (pane == null || !paneInfo(pane)) return fail(id, `there is no block ${params.block_id}`);
+        Nex.sendText(pane, String(params.text ?? ""));
+        return reply(id, {});
+      }
+      case "block_text": {
+        const pane = num(params.block_id);
+        if (pane == null || !paneInfo(pane)) return fail(id, `there is no block ${params.block_id}`);
+        let text: string = Nex.paneText(pane) ?? "";
+        if (params.trim) text = text.replace(/\s+$/, "") + "\n";
+        return reply(id, text);
+      }
       case "block_method": {
-        const info = paneInfo(params.block_id);
-        if (!info) return fail(id, "there is no such pane");
-        if (params.method === "process") return reply(id, { foreground: { cwd: info.cwd, command: info.program, pid: info.pid } });
+        const pane = num(params.block_id);
+        const info = paneInfo(pane);
+        if (!info || pane == null) return fail(id, "there is no such pane");
+        if (params.method === "process") return reply(id, { foreground: foreground(pane) });
         if (params.method === "pwd") return reply(id, { path: info.cwd, pwd: info.cwd });
         if (params.method === "title") return reply(id, { title: info.title ?? "" });
+        if (params.method === "program_status") return reply(id, programStatus(pane));
         if (params.method === "list_dir") {
           // Relative to the pane's folder, listed where the pane runs.
-          const l = await A.listDir(params.block_id, inPane(info.cwd, String(params.path ?? "")));
+          const l = await A.listDir(pane, inPane(info.cwd, String(params.path ?? "")));
           if (!l) return reply(id, { status: "not_found", path: String(params.path ?? "") });
           const limit = typeof params.limit === "number" ? params.limit : Infinity;
           const entries = l.entries.filter((e) => params.files || e.is_dir).map((e) => ({ name: e.name, file: !e.is_dir, size: e.size }));
@@ -456,7 +574,7 @@ async function answer(id: number, kind: string, params: any) {
           const slash = path.lastIndexOf("/");
           const dir = slash < 0 ? null : path.slice(0, slash) || "/";
           const name = path.slice(slash + 1);
-          const l = await A.listDir(params.block_id, dir);
+          const l = await A.listDir(pane, dir);
           const file = l?.entries.find((e) => e.name === name && !e.is_dir);
           if (!l || !file) return fail(id, `${path} is not a file`);
           return reply(id, { path: `${l.path.replace(/\/+$/, "")}/${name}`, name, size: file.size });
@@ -464,7 +582,9 @@ async function answer(id: number, kind: string, params: any) {
         return fail(id, `Nex does not support block.${params.method} yet`);
       }
       case "session_list":
-        return reply(id, { sessions: model().sessions.map((s) => ({ session_id: s.id, label: s.name })) });
+        return reply(id, {
+          sessions: model().sessions.map((s) => ({ session_id: s.id, label: s.name, window_ids: s.tabs.map((t) => t.id), active_window_id: s.active_tab })),
+        });
       case "session_create": {
         // A Rex session with its first window: a Nex session with its tab.
         const first = (params.initial_windows ?? [])[0] ?? {};
@@ -478,14 +598,14 @@ async function answer(id: number, kind: string, params: any) {
         return reply(id, { session_id: session, window_id: tab, window_ids: [tab], block_ids: [pane] });
       }
       case "close_window":
-        await Nex.request({ CloseTab: { tab: params.window_id } });
+        await Nex.request({ CloseTab: { tab: num(params.window_id) } });
         return reply(id, {});
       case "client_queue": {
         // What an action asked the app to do once it returned.
         const a = params.args ?? {};
         if (params.name === "session.select") {
-          if (a.session_id != null) currentSessionId.set(a.session_id);
-          if (a.window_id != null) await A.selectTab(a.window_id);
+          if (num(a.session_id) != null) currentSessionId.set(num(a.session_id)!);
+          if (num(a.window_id) != null) await A.selectTab(num(a.window_id)!);
           return reply(id, {});
         }
         return fail(id, `Nex does not support ${params.name} yet`);

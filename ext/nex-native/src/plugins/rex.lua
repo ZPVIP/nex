@@ -131,6 +131,10 @@ local calls = {
   ["session.list"] = "session_list",
   ["session.create"] = "session_create",
   ["session.close_window"] = "close_window",
+  ["session.describe_block"] = "describe_block",
+  ["session.select"] = "select",
+  ["client.list"] = "client_list",
+  ["client.perform"] = "client_perform",
   ["session.list_blocks"] = "list_blocks",
   ["session.new_split"] = "new_split",
   ["session.new_window"] = "new_window",
@@ -140,6 +144,8 @@ local calls = {
 }
 
 function rex.call(method, params)
+  -- A script reaches every session already.
+  if method == "session.attach" or method == "session.detach" then return {} end
   local kind = calls[method]
   if not kind then return nil, "Nex does not support " .. tostring(method) .. " yet" end
   return host(kind, params)
@@ -220,7 +226,7 @@ function rex_command(argv)
   if a[1] == "window" and a[2] == "new" then
     local o, command = parse(3)
     local w, err = host("new_window", { session_id = tonumber(o.session) or o.session, window_label = o.words[1], focus = true, layout = layout(o, command) })
-    if w then w.session_id = tonumber(o.session) or o.session end
+    if w then w.session_id = o.session end
     return out(w, err)
   end
   if a[1] == "new" then
@@ -232,6 +238,46 @@ function rex_command(argv)
   local rest = { "rex" }
   for k = 2, #argv do rest[#rest + 1] = argv[k] end
   return nil, rest
+end
+
+-- rex.on(event, fn): fn(ctx, event) for the events Nex sends
+-- (terminal.process_changed, terminal.title_changed, terminal.pwd_changed,
+-- session_created, client_changed). Returns a handle with cancel().
+local handlers = {}
+
+function rex.on(event, fn)
+  if type(event) ~= "string" or type(fn) ~= "function" then
+    error("rex.on needs an event name and a function", 2)
+  end
+  if __nex_subscribe then __nex_subscribe() end
+  local h = { fn = fn }
+  handlers[event] = handlers[event] or {}
+  table.insert(handlers[event], h)
+  return { cancel = function() h.dead = true end }
+end
+
+function __nex_event(name, ctx, data)
+  local list = handlers[name]
+  if not list then return end
+  for i = #list, 1, -1 do
+    if list[i].dead then table.remove(list, i) end
+  end
+  for _, h in ipairs({ unpack(list) }) do
+    local ok, err = pcall(h.fn, ctx or {}, data or {})
+    if not ok then
+      if err == "__nex_stop__" then error(err, 0) end
+      rex.log("error", name .. " handler: " .. tostring(err))
+    end
+  end
+end
+
+local function listening()
+  for _, list in pairs(handlers) do
+    for _, h in ipairs(list) do
+      if not h.dead then return true end
+    end
+  end
+  return false
 end
 
 -- rex.invoke runs an action here, or (in a script, which has none of
@@ -272,20 +318,28 @@ function __nex_script(args, block_id)
     __nex_stopped = math.floor(tonumber(code) or 0)
     error("__nex_stop__", 0)
   end
-  local warned = {}
-  rex.on = function(event, fn)
-    if type(fn) ~= "function" then error("rex.on needs an event name and a function", 2) end
-    if not warned[event] then
-      warned[event] = true
-      N.log("warn", "Nex does not send " .. tostring(event) .. " events yet; this handler will not run")
-    end
-  end
+  -- rex.wait(event[, filter][, timeout]): the next such event whose
+  -- fields match filter's, or nil, "timeout".
   rex.wait = function(event, filter, timeout)
-    if type(filter) == "number" then timeout = filter end
-    if type(timeout) ~= "number" then
-      return nil, "Nex does not send " .. tostring(event) .. " events yet"
+    if type(filter) == "number" then filter, timeout = nil, filter end
+    local got
+    local h = rex.on(event, function(ctx, ev)
+      if got then return end
+      for k, v in pairs(filter or {}) do
+        -- Ids are text; a filter may give them as numbers.
+        local want = tostring(v)
+        if tostring(ev[k]) ~= want and tostring(ctx[k]) ~= want then return end
+      end
+      got = ev
+    end)
+    local deadline = type(timeout) == "number" and N.now() + timeout or nil
+    while not got do
+      if __nex_alive and not __nex_alive() then break end
+      if deadline and N.now() >= deadline then break end
+      __nex_poll(0.02)
     end
-    N.sleep(timeout)
+    h.cancel()
+    if got then return got end
     return nil, "timeout"
   end
 end
@@ -302,11 +356,15 @@ function __nex_loop()
         soonest = t
       end
     end
-    if not soonest or (__nex_alive and not __nex_alive()) then return end
-    local wait = soonest.at - N.now()
-    if wait > 0 then N.sleep(wait) end
-    if soonest.every then soonest.at = soonest.at + soonest.every else soonest.dead = true end
-    soonest.fn()
+    if __nex_alive and not __nex_alive() then return end
+    -- A script with handlers runs until it is stopped.
+    if not soonest and not listening() then return end
+    local wait = soonest and soonest.at - N.now() or 0.05
+    if wait > 0 then __nex_poll(math.min(wait, 0.05)) end
+    if soonest and soonest.at <= N.now() then
+      if soonest.every then soonest.at = soonest.at + soonest.every else soonest.dead = true end
+      soonest.fn()
+    end
   end
 end
 

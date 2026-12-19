@@ -44,9 +44,10 @@ export interface Command {
 
 const isMac = () => platform.os === "macos";
 const pane = () => focusedPaneId();
-/** The pane Split Best Fit splits: the one under the pointer (Omarchy's
- * Super+Enter opens where you point), else the focused one. */
-const splitTarget = () => {
+/** The pane Split Best Fit splits and Paste pastes into: the one under the
+ * pointer (Omarchy's Super+Enter opens where you point), else the focused
+ * one. */
+const pointedPane = () => {
   const h = hoveredPane();
   return h != null && tabOfPane(h)?.tab.id === currentTab()?.id ? h : pane();
 };
@@ -81,9 +82,10 @@ async function copySelection() {
  * Explorer, else the clipboard's text; with neither (an image), the key a
  * program reads the clipboard itself on: that is how Claude Code and the
  * like paste images. Ctrl+V, but Alt+V on Windows, where Ctrl+V is the
- * terminal's paste and those programs take Alt+V instead. */
+ * terminal's paste and those programs take Alt+V instead. Into the pane
+ * under the pointer, else the focused one. */
 async function pasteClipboard() {
-  const t = terminalRef(pane());
+  const t = terminalRef(pointedPane());
   if (!t) return;
   const files = await Clipboard.readFiles();
   if (files.length) return t.pasteFiles(files);
@@ -146,7 +148,7 @@ export const commands: Command[] = [
   { id: "pane.splitRight", title: "Split Pane Right", group: "Pane", mac: ["cmd+shift+right", "cmd+d"], other: ["ctrl+shift+d"], palette: true, enabled: hasPane, keywords: "split right", run: () => A.split(pane()!, "Right") },
   { id: "pane.splitUp", title: "Split Pane Up", group: "Pane", mac: ["cmd+shift+up"], palette: true, enabled: hasPane, keywords: "split up", run: () => A.split(pane()!, "Up") },
   { id: "pane.splitDown", title: "Split Pane Down", group: "Pane", mac: ["cmd+shift+down", "cmd+shift+d"], other: ["ctrl+shift+e"], palette: true, enabled: hasPane, keywords: "split down", run: () => A.split(pane()!, "Down") },
-  { id: "pane.splitBestFit", title: "Split Pane Best Fit", group: "Pane", mac: ["cmd+enter"], other: ["ctrl+shift+enter"], palette: true, enabled: hasPane, run: () => A.split(splitTarget()!, "Auto") },
+  { id: "pane.splitBestFit", title: "Split Pane Best Fit", group: "Pane", mac: ["cmd+enter"], other: ["ctrl+shift+enter"], palette: true, enabled: hasPane, run: () => A.split(pointedPane()!, "Auto") },
   { id: "pane.focusLeft", title: "Focus Pane Left", group: "Pane", mac: ["cmd+alt+left"], other: ["ctrl+alt+left"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Left") },
   { id: "pane.focusRight", title: "Focus Pane Right", group: "Pane", mac: ["cmd+alt+right"], other: ["ctrl+alt+right"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Right") },
   { id: "pane.focusUp", title: "Focus Pane Up", group: "Pane", mac: ["cmd+alt+up"], other: ["ctrl+alt+up"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Up") },

@@ -388,7 +388,7 @@ export const SUPER_KEYS: { value: SuperKey; label: string }[] = [
  * terminal in the focused one's. */
 export const OMARCHY: Record<string, string[]> = {
   // Windows → panes.
-  // Splitting is Super+Enter alone (the split goes where there's room):
+  // Splitting is Super+Enter alone (it alternates with the parent split):
   // the directional splits keep no keys, and Best Fit none of its own.
   "pane.splitBestFit": ["super+enter"],
   "pane.splitLeft": [],

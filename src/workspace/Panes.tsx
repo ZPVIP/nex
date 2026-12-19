@@ -17,7 +17,7 @@ import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
-import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, popTransition, paneGlassEdge, paneGlassGlow, ProgramGlyph } from "../ui";
+import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, popTransition, paneGlassEdge, paneGlassGlow, ProgramGlyph, shadow } from "../ui";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { paneTitle, paneTitleParts } from "./titles";
@@ -93,11 +93,14 @@ function PaneCard(props: {
   onDragEnd?: (at: { x: number; y: number }) => void;
   /** The pointer moved during a drag the terminal started (page points). */
   onDragMove?: (at: { x: number; y: number }) => void;
+  /** Floats above the split layout (Rex's floating layer): raised on a
+   * shadow, on its theme's opaque ground. */
+  floating?: boolean;
 }) {
   let ref: NexTerminalRef | undefined;
   const info = () => paneInfo(props.id);
   const focused = () => props.tab.focused === props.id;
-  const multi = () => layoutPanes(props.tab.layout).length > 1;
+  const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
   const zoomed = () => props.tab.zoomed === props.id;
   const compact = () => settings().paneStyle === "compact";
   // Hovered: over its terminal (which says so itself: the pointer over a
@@ -168,9 +171,9 @@ function PaneCard(props: {
 
   return (
     <View
-      testID={`pane-${props.id}`}
+      testID={props.floating ? "pane-float" : `pane-${props.id}`}
       class={`absolute overflow-hidden ${
-        compact() ? "" : `rounded-(--radius-pane) ${glassOn() ? "p-px" : "border"}`
+        props.floating ? "rounded-(--radius-pane) border" : compact() ? "" : `rounded-(--radius-pane) ${glassOn() ? "p-px" : "border"}`
       } ${lit() ? "border-ring" : "border-pane-border"}`}
       style={{
         left: props.x,
@@ -180,11 +183,18 @@ function PaneCard(props: {
         display: props.visible ? "flex" : "none",
         flexDirection: "column",
         // The pane's own theme ground (header and terminal share one surface).
-        backgroundColor: glassOn() ? paneGround() : paneTheme().background,
+        // A float covers what is under it: never see-through.
+        backgroundColor: glassOn() && !props.floating ? paneGround() : paneTheme().background,
         // Its edge is light and shade, not a border (see `paneGlassEdge`).
         // (Compact: none; the hairlines between panes are the gaps.)
-        boxShadow: glassOn() && !compact() ? (lit() ? `inset 0 0 0 1px ${color("ring")}` : paneGlassEdge()) : undefined,
-        backgroundImage: glassOn() && !compact() && !lit() ? paneGlassGlow(props.h) : undefined,
+        boxShadow: props.floating
+          ? shadow.dialog
+          : glassOn() && !compact()
+            ? lit()
+              ? `inset 0 0 0 1px ${color("ring")}`
+              : paneGlassEdge()
+            : undefined,
+        backgroundImage: glassOn() && !compact() && !lit() && !props.floating ? paneGlassGlow(props.h) : undefined,
       }}
       onMouseEnter={() => {
         overPane.set(true);
@@ -475,6 +485,7 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
     if (!l || w === 0) return { panes: [], dividers: [] };
     return computeRects(l, 0, 0, w, h, gap());
   });
+  const floats = computed(() => tab()?.floats ?? []);
   const paneIds = computed(() => {
     const t = tab();
     return t ? layoutPanes(t.layout) : [];
@@ -560,6 +571,24 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
           )}
         </Each>
       ) : null}
+      {/* Floating panes, above the split and its dividers, last on top. */}
+      <Each of={floats()} key={(f) => f.pane}>
+        {(f) => {
+          const b = () => f().bounds;
+          return (
+            <PaneCard
+              id={f().pane}
+              tab={tab()!}
+              x={Math.round(b()[0] * size().w)}
+              y={Math.round(b()[1] * size().h)}
+              w={Math.round(b()[2] * size().w)}
+              h={Math.round(b()[3] * size().h)}
+              visible={!f().minimized && size().w > 0}
+              floating
+            />
+          );
+        }}
+      </Each>
       {/* Made once per drag, then moved: its frame animates between zones.
           The dragged pane lights as the drag starts, and while the pointer
           stays over it. */}

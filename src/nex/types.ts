@@ -35,6 +35,16 @@ export interface TabInfo {
   focused: number;
   zoomed: number | null;
   muted: boolean;
+  /** Panes floating above the split layout, bottom to top. */
+  floats: Float[];
+}
+
+/** A pane floating above a tab's split layout (Rex's floating layer). */
+export interface Float {
+  pane: number;
+  /** x, y, width and height as fractions of the tab's area. */
+  bounds: [number, number, number, number];
+  minimized: boolean;
 }
 
 export interface SessionInfo {
@@ -99,6 +109,11 @@ export type PaneEvent =
 export function layoutPanes(layout: Layout): number[] {
   if ("Pane" in layout) return [layout.Pane];
   return layout.Split.children.flatMap(([, child]) => layoutPanes(child));
+}
+
+/** Every pane of a tab: the tiled ones, then the floating ones. */
+export function tabPanes(tab: TabInfo): number[] {
+  return [...layoutPanes(tab.layout), ...(tab.floats ?? []).map((f) => f.pane)];
 }
 
 export const emptyModel: Model = { version: 0, sessions: [], panes: [] };

@@ -650,7 +650,7 @@ mod tests {
     fn unsupported_calls_answer_nil_and_a_reason() {
         let lua = lua_with_rex();
         let ok: bool = lua
-            .load(r#"local r, err = rex.call("session.new_layer", {}) return r == nil and err:find("does not support") ~= nil"#)
+            .load(r#"local r, err = rex.call("session.swap_blocks", {}) return r == nil and err:find("does not support") ~= nil"#)
             .eval()
             .unwrap();
         assert!(ok);
@@ -725,6 +725,7 @@ mod catalog_tests {
 
     const DIFFDECK: &str = include_str!("testdata/diffdeck.lua");
     const LINEAR: &str = include_str!("testdata/linear.lua");
+    const DIFFNOTE: &str = include_str!("testdata/diffnote.lua");
 
     fn load_plugin(lua: &Lua, name: &str, code: &str) {
         let package: Table = lua.globals().get("package").unwrap();
@@ -847,5 +848,63 @@ mod catalog_tests {
         run_action(&lua, "diffdeck_toggle", &json!({ "session_id": 1, "block_id": 7 }), &json!({})).unwrap();
         let seen = h.join().unwrap();
         assert_eq!(seen[1]["params"]["title"], "DiffDeck is not installed");
+    }
+
+    #[test]
+    fn diffnote_opens_and_hides_a_floating_layer() {
+        let _serial = HOST.lock().unwrap_or_else(|e| e.into_inner());
+        let lua = new_lua();
+        install(&lua, std::path::Path::new("/cfg")).unwrap();
+        load_plugin(&lua, "diffnote", DIFFNOTE);
+        lua.load(r#"require("plugins.diffnote").setup{ key = "cmd+shift+r", command = "/usr/bin/true" }"#)
+            .set_name("@/cfg/init.lua")
+            .exec()
+            .unwrap();
+
+        // No diffnote yet: it opens one in a floating layer over the window.
+        let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+        let (h, _) = answer_host(vec![
+            ("list_blocks", json!({ "value": { "blocks": [{ "block_id": 7, "window_id": 3, "label": null }] } })),
+            ("view", json!({ "value": { "windows": [{ "window_id": 3, "layers": [{ "layer_id": "tiled-3", "kind": "tiled", "blocks": [{ "block_id": 7 }] }] }] } })),
+            ("block_method", json!({ "value": { "foreground": { "cwd": tmp } } })),
+            ("new_layer", json!({ "value": { "layer_id": 9, "block_ids": [9] } })),
+        ]);
+        run_action(&lua, "diffnote_open", &json!({ "session_id": 1, "block_id": 7 }), &json!({})).unwrap();
+        let seen = h.join().unwrap();
+        let p = &seen[3]["params"];
+        assert_eq!(p["window_id"], 3);
+        assert_eq!(p["bounds"], json!([0, 0, 1, 1]));
+        assert_eq!(p["layout"]["block"]["label"], "diffnote:7");
+        assert_eq!(p["layout"]["block"]["options"]["command"][0], "/usr/bin/true");
+
+        // Toggled from the diffnote pane: its floating layer is minimized.
+        let (h, _) = answer_host(vec![
+            ("list_blocks", json!({ "value": { "blocks": [{ "block_id": 9, "window_id": 3, "label": "diffnote:7" }] } })),
+            ("view", json!({ "value": { "windows": [{ "window_id": 3, "layers": [{ "layer_id": 9, "kind": "floating", "state": "normal", "blocks": [{ "block_id": 9 }] }] }] } })),
+            ("set_layer_state", json!({ "value": {} })),
+        ]);
+        run_action(&lua, "diffnote_open", &json!({ "session_id": 1, "block_id": 9 }), &json!({})).unwrap();
+        let seen = h.join().unwrap();
+        assert_eq!(seen[2]["params"]["layer_id"], 9);
+        assert_eq!(seen[2]["params"]["state"], "minimized");
+    }
+
+    #[test]
+    fn session_methods_reach_the_host() {
+        let _serial = HOST.lock().unwrap_or_else(|e| e.into_inner());
+        let lua = new_lua();
+        install(&lua, std::path::Path::new("/cfg")).unwrap();
+        let (h, _) = answer_host(vec![
+            ("close_layer", json!({ "value": {} })),
+            ("float_block", json!({ "value": { "layer_id": 4 } })),
+        ]);
+        lua.load(r#"assert(rex.session.close_layer{ layer_id = 5 })
+                    assert(assert(rex.session.float_block{ block_id = 4 }).layer_id == 4)
+                    local ok, err = rex.session.detach_block{ block_id = 4 }
+                    assert(ok == nil and err:find("does not support"))"#)
+            .exec()
+            .unwrap();
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["params"]["layer_id"], 5);
     }
 }

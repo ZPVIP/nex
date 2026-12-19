@@ -28,6 +28,9 @@ pub struct Connection {
     pub client_id: ClientId,
     pub info: ServerInfo,
     pub address: String,
+    /// The server speaks protocol 4 (an older server still running): no
+    /// floating panes.
+    pub legacy: bool,
 }
 
 impl Connection {
@@ -39,6 +42,17 @@ impl Connection {
         client_name: &str,
         sink: impl Fn(ClientEvent) + Send + 'static,
     ) -> io::Result<Connection> {
+        match Self::connect_with(address, token, client_name, PROTOCOL_VERSION) {
+            // An older server: speak its protocol.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && e.to_string().starts_with("Protocol ") => {
+                Self::connect_with(address, token, client_name, LEGACY_PROTOCOL)
+            }
+            r => r,
+        }
+        .and_then(|hello| hello.run(sink))
+    }
+
+    fn connect_with(address: &str, token: &str, client_name: &str, protocol: u32) -> io::Result<Hello> {
         let addr = address
             .to_socket_addrs()?
             .next()
@@ -49,7 +63,7 @@ impl Connection {
         let mut reader = BufReader::with_capacity(256 * 1024, stream);
         write_frame(
             &mut writer,
-            &ClientMsg::Hello { protocol: PROTOCOL_VERSION, token: token.into(), client_name: client_name.into() },
+            &ClientMsg::Hello { protocol, token: token.into(), client_name: client_name.into() },
         )?;
         let (client_id, info) = match read_frame::<_, ServerMsg>(&mut reader)? {
             Some(ServerMsg::Welcome { client, info }) => (client, info),
@@ -58,6 +72,23 @@ impl Connection {
             }
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the server did not welcome this client")),
         };
+        Ok(Hello { writer, reader, client_id, info, address: address.into(), legacy: protocol == LEGACY_PROTOCOL })
+    }
+}
+
+/// A connection welcomed, before its threads start.
+struct Hello {
+    writer: BufWriter<TcpStream>,
+    reader: BufReader<TcpStream>,
+    client_id: ClientId,
+    info: ServerInfo,
+    address: String,
+    legacy: bool,
+}
+
+impl Hello {
+    fn run(self, sink: impl Fn(ClientEvent) + Send + 'static) -> io::Result<Connection> {
+        let Hello { mut writer, mut reader, client_id, info, address, legacy } = self;
         let (tx, rx) = channel::<ClientMsg>();
         thread::Builder::new().name("nex-client-out".into()).spawn(move || {
             while let Ok(msg) = rx.recv() {
@@ -68,7 +99,12 @@ impl Connection {
         })?;
         thread::Builder::new().name("nex-client-in".into()).spawn(move || {
             loop {
-                match read_frame::<_, ServerMsg>(&mut reader) {
+                let frame = if legacy {
+                    read_frame_bytes(&mut reader).and_then(|b| b.map(|b| legacy::decode(&b)).transpose())
+                } else {
+                    read_frame::<_, ServerMsg>(&mut reader)
+                };
+                match frame {
                     Ok(Some(msg)) => sink(ClientEvent::Message(msg)),
                     Ok(None) => {
                         sink(ClientEvent::Closed(None));
@@ -81,9 +117,11 @@ impl Connection {
                 }
             }
         })?;
-        Ok(Connection { tx, next_id: Arc::new(AtomicU64::new(1)), client_id, info, address: address.into() })
+        Ok(Connection { tx, next_id: Arc::new(AtomicU64::new(1)), client_id, info, address, legacy })
     }
+}
 
+impl Connection {
     pub fn send(&self, msg: ClientMsg) -> bool {
         self.tx.send(msg).is_ok()
     }

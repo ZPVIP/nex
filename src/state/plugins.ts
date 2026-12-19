@@ -11,7 +11,7 @@ import { homedir } from "os";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, model, paneInfo, tabOfPane } from "../nex/client";
-import { layoutPanes, type SplitDirection } from "../nex/types";
+import { layoutPanes, type SplitDirection, type TabInfo } from "../nex/types";
 import { catalogPlugin, type CatalogPlugin } from "./plugin-catalog";
 import { closeOverlay, openPalette, overlay } from "./ui";
 import { showToast } from "./toasts";
@@ -255,11 +255,26 @@ function quote(arg: string) {
 /** A layout's program, typed into the new pane's shell (so it runs with
  * the person's PATH, and the shell remains when it ends). */
 function typedInput(layout: any): string | null {
-  const o = layout?.options ?? {};
+  const o = block(layout).options ?? {};
   if (Array.isArray(o.command) && o.command.length) return `${o.command.map((a: unknown) => quote(String(a))).join(" ")}\n`;
   if (typeof o.command === "string" && o.command) return `${o.command}\n`;
   if (typeof o.initial_input === "string" && o.initial_input) return o.initial_input;
   return null;
+}
+
+/** A layout's one block: Rex takes `{ block = { … } }` and
+ * `rex.layout.block{ … }` alike. Nex's floats and splits hold one pane. */
+function block(layout: any): any {
+  return layout?.block ?? layout ?? {};
+}
+
+// A Rex window's layers: its split (`tiled-<tab>`), then one floating
+// layer per floating pane, whose layer ID is the pane's.
+const tiledLayer = (tab: number) => `tiled-${tab}`;
+
+function blockEntry(sessionId: number, t: TabInfo, p: number, layer: string | number) {
+  const info = paneInfo(p);
+  return { block_id: p, window_id: t.id, layer_id: layer, session_id: sessionId, label: info?.name ?? null, title: info?.title ?? "", focused: t.focused === p, placed: true };
 }
 
 /** A path a plugin gave for a pane: `~` is the home folder, a relative
@@ -276,13 +291,53 @@ function blocks(sessionId: number | null) {
   for (const s of model().sessions) {
     if (sessionId != null && s.id !== sessionId) continue;
     for (const t of s.tabs) {
-      for (const p of layoutPanes(t.layout)) {
-        const info = paneInfo(p);
-        out.push({ block_id: p, window_id: t.id, session_id: s.id, label: info?.name ?? null, title: info?.title ?? "", focused: t.focused === p });
-      }
+      for (const p of layoutPanes(t.layout)) out.push(blockEntry(s.id, t, p, tiledLayer(t.id)));
+      for (const f of t.floats ?? []) out.push(blockEntry(s.id, t, f.pane, f.pane));
     }
   }
   return out;
+}
+
+/** `session.view`: the session's windows and their layers. */
+function view(sessionId: number | null) {
+  const s = model().sessions.find((x) => x.id === (sessionId ?? currentSession()?.id));
+  if (!s) return null;
+  return {
+    session_id: s.id,
+    label: s.name,
+    active_window_id: s.active_tab,
+    windows: s.tabs.map((t) => ({
+      window_id: t.id,
+      label: t.name,
+      focused_block_id: t.focused,
+      layers: [
+        { layer_id: tiledLayer(t.id), kind: "tiled", blocks: layoutPanes(t.layout).map((p) => blockEntry(s.id, t, p, tiledLayer(t.id))) },
+        ...(t.floats ?? []).map((f) => ({
+          layer_id: f.pane,
+          kind: "floating",
+          state: f.minimized ? "minimized" : "normal",
+          bounds: f.bounds,
+          blocks: [blockEntry(s.id, t, f.pane, f.pane)],
+        })),
+      ],
+    })),
+  };
+}
+
+/** The floating pane a Rex layer ID names (Nex's layer ID is the pane's). */
+function floatOf(layer: unknown) {
+  const pane = Number(layer);
+  const where = Number.isFinite(pane) ? tabOfPane(pane) : null;
+  return where?.tab.floats?.some((f) => f.pane === pane) ? pane : null;
+}
+
+function bounds(b: unknown): [number, number, number, number] | null {
+  if (Array.isArray(b) && b.length === 4 && b.every((v) => typeof v === "number")) return b as [number, number, number, number];
+  if (b && typeof b === "object") {
+    const o = b as any;
+    if ([o.x, o.y, o.width, o.height].every((v) => typeof v === "number")) return [o.x, o.y, o.width, o.height];
+  }
+  return null;
 }
 
 async function answer(id: number, kind: string, params: any) {
@@ -303,7 +358,7 @@ async function answer(id: number, kind: string, params: any) {
       case "new_window": {
         const session = params.session_id ?? currentSession()?.id;
         if (session == null) return fail(id, "there is no session");
-        const layout = params.layout ?? {};
+        const layout = block(params.layout);
         const reply_ = (await Nex.request({ NewTab: { session, cwd: layout.options?.cwd ?? null, after: null, command: null } })) as { Tab?: [number, number] };
         if (!reply_?.Tab) return fail(id, "could not open a tab");
         const [tab, pane] = reply_.Tab;
@@ -322,7 +377,7 @@ async function answer(id: number, kind: string, params: any) {
         const direction: SplitDirection = vertical ? (before ? "Up" : "Down") : before ? "Left" : "Right";
         // Rex's ratio is what the anchor keeps; Nex's share is the new pane's.
         const share = typeof params.ratio === "number" ? Math.min(0.9, Math.max(0.1, 1 - params.ratio)) : null;
-        const layout = params.layout ?? {};
+        const layout = block(params.layout);
         const r = (await Nex.request({ Split: { pane: anchor, direction, share, cwd: layout.options?.cwd ?? null } })) as { Pane?: number };
         if (r?.Pane == null) return fail(id, "could not split the pane");
         if (layout.label) await A.renamePane(r.Pane, String(layout.label));
@@ -330,6 +385,48 @@ async function answer(id: number, kind: string, params: any) {
         if (input) Nex.sendText(r.Pane, input);
         if (params.focus === false) await Nex.request({ FocusPane: { pane: anchor } });
         return reply(id, { block_ids: [r.Pane] });
+      }
+      case "view": {
+        const v = view(params.session_id ?? null);
+        return v ? reply(id, v) : fail(id, "there is no such session");
+      }
+      case "new_layer": {
+        const tab = params.window_id ?? (params.anchor_id != null ? tabOfPane(params.anchor_id)?.tab.id : null) ?? currentTab()?.id;
+        if (tab == null) return fail(id, "there is no window for the layer");
+        const layout = block(params.layout);
+        const at = (params.focus === false ? focusedPaneId() : null) ?? null;
+        const r = (await Nex.request({ NewFloat: { tab, bounds: bounds(params.bounds) ?? [0.1, 0.1, 0.8, 0.8], cwd: layout.options?.cwd ?? null, command: null } })) as { Pane?: number };
+        if (r?.Pane == null) return fail(id, "could not open a floating pane");
+        if (layout.label) await A.renamePane(r.Pane, String(layout.label));
+        const input = typedInput(layout);
+        if (input) Nex.sendText(r.Pane, input);
+        if (at != null) await Nex.request({ FocusPane: { pane: at } });
+        return reply(id, { layer_id: r.Pane, block_ids: [r.Pane] });
+      }
+      case "float_block": {
+        const r = (await Nex.request({ FloatPane: { pane: params.block_id, bounds: bounds(params.bounds) } })) as any;
+        if (r?.Error) return fail(id, r.Error);
+        return reply(id, { layer_id: params.block_id, block_ids: [params.block_id] });
+      }
+      case "set_layer_state": {
+        const pane = floatOf(params.layer_id);
+        if (pane == null) return fail(id, "there is no such floating layer");
+        await Nex.request({ MinimizeFloat: { pane, minimized: params.state === "minimized" } });
+        return reply(id, {});
+      }
+      case "close_layer": {
+        const pane = floatOf(params.layer_id);
+        if (pane == null) return fail(id, "there is no such floating layer");
+        await Nex.request({ ClosePane: { pane } });
+        return reply(id, {});
+      }
+      case "move_block": {
+        const vertical = params.direction === "vertical";
+        const before = params.side === "before";
+        const direction: SplitDirection = vertical ? (before ? "Up" : "Down") : before ? "Left" : "Right";
+        const r = (await Nex.request({ DockPane: { pane: params.block_id, target: params.anchor_block_id ?? params.anchor_id, direction } })) as any;
+        if (r?.Error) return fail(id, r.Error);
+        return reply(id, {});
       }
       case "list_blocks":
         return reply(id, { blocks: blocks(params.session_id ?? null) });
@@ -368,16 +465,6 @@ async function answer(id: number, kind: string, params: any) {
       }
       case "session_list":
         return reply(id, { sessions: model().sessions.map((s) => ({ session_id: s.id, label: s.name })) });
-      case "view": {
-        const s = model().sessions.find((x) => x.id === (params.session_id ?? currentSession()?.id));
-        if (!s) return fail(id, "there is no such session");
-        const windows = s.tabs.map((t) => ({
-          window_id: t.id,
-          label: t.name,
-          layers: [{ kind: "tiled", blocks: layoutPanes(t.layout).map((p) => ({ block_id: p, label: paneInfo(p)?.name ?? null })) }],
-        }));
-        return reply(id, { session_id: s.id, label: s.name, active_window_id: s.active_tab, windows });
-      }
       case "session_create": {
         // A Rex session with its first window: a Nex session with its tab.
         const first = (params.initial_windows ?? [])[0] ?? {};

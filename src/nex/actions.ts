@@ -112,6 +112,11 @@ export async function dockPane(pane: number, target: number, direction: SplitDir
 }
 
 /** Swaps two panes of a tab (one dragged onto the other's middle). */
+/** Lifts a tiled pane out of its split to float above the tab. */
+export async function floatPane(pane: number) {
+  await send({ FloatPane: { pane, bounds: null } });
+}
+
 export async function swapPanes(a: number, b: number) {
   await send({ SwapPanes: { a, b } });
 }

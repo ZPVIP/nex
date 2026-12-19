@@ -193,6 +193,15 @@ pub fn handle(req: &Json, log: &mut dyn FnMut(&str), alive: &dyn Fn() -> bool) -
 /// The app's side of a Rex method, as `rex.call` maps it.
 fn call_kind(method: &str) -> Option<&'static str> {
     Some(match method {
+        "session.view" => "view",
+        "session.new_layer" => "new_layer",
+        "session.float_block" => "float_block",
+        "session.set_layer_state" => "set_layer_state",
+        "session.close_layer" => "close_layer",
+        "session.move_block" => "move_block",
+        "session.list" => "session_list",
+        "session.create" => "session_create",
+        "session.close_window" => "close_window",
         "session.list_blocks" => "list_blocks",
         "session.new_split" => "new_split",
         "session.new_window" => "new_window",

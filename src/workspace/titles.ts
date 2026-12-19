@@ -4,7 +4,7 @@
 import { homedir } from "os";
 import { paneInfo } from "../nex/client";
 import type { Activity, PaneInfo, TabInfo } from "../nex/types";
-import { layoutPanes } from "../nex/types";
+import { tabPanes } from "../nex/types";
 
 let home: string | null = null;
 function homeDir(): string {
@@ -119,13 +119,13 @@ export function tabTooltip(tab: TabInfo): string {
 /** The most urgent activity among a tab's panes. */
 export function tabActivity(tab: TabInfo): Activity {
   const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
-  const acts = layoutPanes(tab.layout).map((id) => paneInfo(id)?.activity ?? "Idle");
+  const acts = tabPanes(tab).map((id) => paneInfo(id)?.activity ?? "Idle");
   for (const a of order) if (acts.includes(a)) return a;
   return "Idle";
 }
 
 export function tabProgress(tab: TabInfo): number | null {
-  for (const id of layoutPanes(tab.layout)) {
+  for (const id of tabPanes(tab)) {
     const p = paneInfo(id)?.progress;
     if (p != null) return p;
   }

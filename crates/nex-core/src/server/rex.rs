@@ -656,7 +656,7 @@ fn run_data_connection<S: RexStream>(rt: Arc<Runtime>, reader: &mut BufReader<S>
             return;
         }
         let cid = st.id();
-        st.clients.insert(cid, Client { name: "rex-data".into(), tx: FrameTx::Bounded(frame_tx, overflow.clone()) });
+        st.clients.insert(cid, Client { name: "rex-data".into(), tx: FrameTx::Bounded(frame_tx, overflow.clone()), legacy: false });
         st.attach(cid, ticket.block);
         cid
     };
@@ -1651,6 +1651,7 @@ fn new_split(
         ("vertical", "after") => SplitDirection::Down,
         _ => return Err(bad_request("direction and side are invalid")),
     };
+    let explicit = obj.and_then(|o| o.get("anchor_id")).is_some_and(|v| !v.is_null());
     let anchor = if let Some(value) = obj.and_then(|o| o.get("anchor_id")).filter(|v| !v.is_null()) {
         let Some(text) = value.as_str() else { return Err(bad_request("anchor_id must be a string")) };
         if text.starts_with("split:") {
@@ -1675,6 +1676,15 @@ fn new_split(
     };
     let Some((si, ti)) = st.find_pane_tab(anchor) else {
         return Err(not_found(format!("block {} is not in a window", id_of("block", anchor))));
+    };
+    // A floating pane does not split: a window's focused float splits the
+    // window's first tiled block instead.
+    let anchor = if st.sessions[si].tabs[ti].layout.contains(anchor) {
+        anchor
+    } else if explicit {
+        return Err(bad_request(format!("block {} is floating and does not split", id_of("block", anchor))));
+    } else {
+        st.sessions[si].tabs[ti].layout.panes()[0]
     };
     if st.sessions[si].id != sid {
         return Err(not_found(format!("block {} is not in the session", id_of("block", anchor))));

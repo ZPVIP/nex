@@ -124,7 +124,7 @@ responsible for the result. Before opening one:
   `cargo test` for `crates/nex-core` and `ext/nex-native`.
 - A visible change has before / after screenshots of the real window (`--target windows` or `macos`), and, where it
   follows Rex's design, the screenshot in `docs/screenshots` it was measured against.
-- `CHANGELOG.md` says what changed for someone using Nex.
+- The pull request title says what changed for someone using Nex: release notes are made from pull request titles.
 
 The description follows `.github/pull_request_template.md`. A change to the session server's protocol
 (`crates/nex-core/src/proto.rs`) says so: new requests are appended at the end of `Request` (postcard numbers them by

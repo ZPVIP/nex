@@ -193,9 +193,12 @@ jobs:
       - name: Update manifest
         env:
           NEX_UPDATE_KEY: ${{ secrets.NEX_UPDATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          awk -v h="## $version" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          # Release notes come from the pull requests merged since the last release.
+          gh api -X POST "repos/${{ github.repository }}/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" --jq .body > "$RUNNER_TEMP/notes.md"
           # The manifest's version is nsh.json's: the tag's, as the packages were built.
           python3 -c 'import json,sys; p="nsh.json"; d=json.load(open(p)); d["version"]=sys.argv[1]; json.dump(d,open(p,"w"),indent=2)' "$version"
           key="$RUNNER_TEMP/nex-update.secret"

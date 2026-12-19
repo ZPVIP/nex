@@ -5,7 +5,7 @@
 import { computed, signal } from "nsh";
 import { Nex } from "nex-native";
 import { share } from "./share";
-import { emptyModel, layoutPanes, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "./types";
+import { emptyModel, tabPanes, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "./types";
 
 const modelSource = signal<(() => unknown) | null>(null);
 const statusSource = signal<(() => unknown) | null>(null);
@@ -62,7 +62,7 @@ export function sessionOfTab(tabId: number): SessionInfo | undefined {
 export function tabOfPane(paneId: number): { session: SessionInfo; tab: TabInfo } | undefined {
   for (const s of model().sessions) {
     for (const t of s.tabs) {
-      if (layoutPanes(t.layout).includes(paneId)) return { session: s, tab: t };
+      if (tabPanes(t).includes(paneId)) return { session: s, tab: t };
     }
   }
   return undefined;

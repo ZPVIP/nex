@@ -122,8 +122,13 @@ rex.exec = setmetatable({
 })
 
 local calls = {
-  ["session.list"] = "session_list",
   ["session.view"] = "view",
+  ["session.new_layer"] = "new_layer",
+  ["session.float_block"] = "float_block",
+  ["session.set_layer_state"] = "set_layer_state",
+  ["session.close_layer"] = "close_layer",
+  ["session.move_block"] = "move_block",
+  ["session.list"] = "session_list",
   ["session.create"] = "session_create",
   ["session.close_window"] = "close_window",
   ["session.list_blocks"] = "list_blocks",

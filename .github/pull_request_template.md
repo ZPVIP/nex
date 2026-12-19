@@ -30,4 +30,4 @@ The tests you ran, and how to see the change by hand.
 - [ ] Reviewed the changes, and confirmed AI-generated code (if any) is accurate.
 - [ ] `nsh check`, `nsh test` (with `NEX_HOME` and `NEX_NO_DAEMON` set), and `cargo test` in `crates/nex-core` and
       `ext/nex-native` pass.
-- [ ] `CHANGELOG.md` says what changed.
+- [ ] The title says what changed for someone using Nex (release notes are made from pull request titles).

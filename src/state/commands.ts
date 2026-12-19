@@ -66,6 +66,16 @@ function closeFront() {
   if (win) win.close();
   else if (pane() != null) requestClosePane(pane()!);
 }
+/** The focused pane floats above its tab. */
+const floating = () => {
+  const t = currentTab();
+  return !!t && (t.floats ?? []).some((f) => f.pane === t.focused);
+};
+/** Docks the focused floating pane beside the tab's first tiled pane. */
+function dockFront() {
+  const t = currentTab();
+  if (t && floating()) A.dockPane(t.focused, layoutPanes(t.layout)[0], "Right");
+}
 const multiPane = () => {
   const t = currentTab();
   return !!t && layoutPanes(t.layout).length > 1;
@@ -160,6 +170,8 @@ export const commands: Command[] = [
   { id: "pane.moveUp", title: "Move Pane Up", group: "Pane", mac: ["cmd+alt+shift+up"], other: ["ctrl+alt+shift+up"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Up") },
   { id: "pane.moveDown", title: "Move Pane Down", group: "Pane", mac: ["cmd+alt+shift+down"], other: ["ctrl+alt+shift+down"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Down") },
   { id: "pane.zoom", title: "Zoom Pane", group: "Pane", mac: ["cmd+shift+enter"], other: ["ctrl+shift+z"], palette: true, enabled: multiPane, run: () => A.zoom(pane()!) },
+  { id: "pane.float", title: "Float Pane", group: "Pane", palette: true, enabled: () => multiPane() && !floating(), run: () => A.floatPane(pane()!) },
+  { id: "pane.dock", title: "Dock Pane", group: "Pane", palette: true, enabled: floating, run: () => dockFront() },
   { id: "pane.close", title: "Close Pane", group: "Pane", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: true, enabled: canClose, run: closeFront },
   { id: "pane.closeOthers", title: "Close Other Panes", group: "Pane", palette: true, enabled: multiPane, run: () => closeOtherPanes() },
   { id: "pane.shrinkWidth", title: "Shrink Pane Width", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", -0.05) },

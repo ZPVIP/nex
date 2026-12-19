@@ -182,6 +182,9 @@ impl Store {
             let Some(c) = conn.as_ref() else {
                 return Reply::Error("Not connected to the Nex server.".into());
             };
+            if c.legacy && matches!(request, Request::NewFloat { .. } | Request::FloatPane { .. } | Request::MinimizeFloat { .. }) {
+                return Reply::Error("The running Nex server is older and has no floating panes: restart it to use them.".into());
+            }
             let id = crate::stats::request(c, request);
             self.replies.borrow_mut().insert(id, tx);
         }

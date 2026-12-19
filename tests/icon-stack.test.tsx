@@ -59,6 +59,7 @@ test("tabStackPanes places the focused pane first and caps at tabIconCount", () 
     focused: 3,
     zoomed: null,
     muted: false,
+    floats: [],
     layout: {
       Split: {
         axis: "Horizontal",

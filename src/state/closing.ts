@@ -5,7 +5,7 @@
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { model, paneInfo, sessions } from "../nex/client";
-import { layoutPanes } from "../nex/types";
+import { tabPanes } from "../nex/types";
 import { isShell } from "../workspace/titles";
 import { settings } from "./settings";
 import { confirmClose } from "./ui";
@@ -47,7 +47,7 @@ export function requestCloseTab(tab: number) {
     .sessions.flatMap((s) => s.tabs)
     .find((x) => x.id === tab);
   if (!t) return;
-  const panes = layoutPanes(t.layout);
+  const panes = tabPanes(t);
   const what = panes.length === 1 ? programName(panes[0]) : `${panes.length} programs`;
   ask(panes, "Close this tab?", `${what} will end.`, "Close Tab", () => A.closeTab(tab));
 }
@@ -55,7 +55,7 @@ export function requestCloseTab(tab: number) {
 export function requestCloseSession(session: number) {
   const s = sessions().find((x) => x.id === session);
   if (!s) return;
-  const panes = s.tabs.flatMap((t) => layoutPanes(t.layout));
+  const panes = s.tabs.flatMap((t) => tabPanes(t));
   ask(
     panes,
     `Close the session “${s.name}”?`,

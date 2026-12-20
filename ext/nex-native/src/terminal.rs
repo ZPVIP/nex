@@ -324,6 +324,17 @@ fn scrollbar_row_for_top(thumb_top_px: f32, thumb_h: f32, history: usize, view_h
     (progress * history as f32).round() as usize
 }
 
+thread_local! {
+    /// The terminal under the pointer, told when the modifiers change.
+    static HOVERED: RefCell<Option<Rc<dyn Fn(&Modifiers)>>> = RefCell::new(None);
+}
+
+fn hovered_modifiers_changed(mods: &Modifiers) {
+    if let Some(f) = HOVERED.with(|c| c.borrow().clone()) {
+        f(mods);
+    }
+}
+
 /// The view's state.
 #[derive(Clone)]
 struct View_ {
@@ -332,9 +343,12 @@ struct View_ {
     cx: Scope<NexTerminalEvent>,
     sink: ElementRef,
     focused: Signal<bool>,
-    /// The arrow over a pane its modifier would drag, or one being dragged
-    /// (it's the pane that moves, not text to select); else the text cursor.
+    /// The open hand over a pane its modifier would drag, the closed hand
+    /// while one is dragged (it's the pane that moves, not text to select);
+    /// else the text cursor.
     pane_cursor: Signal<Cursor>,
+    /// The pointer is over this terminal.
+    hovered: Rc<Cell<bool>>,
     composition: Signal<Option<String>>,
     metrics: Memo<Metrics>,
     pad: Memo<(f32, f32)>,
@@ -580,6 +594,23 @@ impl View_ {
         }
     }
 
+    /// The modifier went down or up with the pointer still: the hovered
+    /// pane's cursor follows (open hand while it is held), without waiting
+    /// for the mouse to move.
+    fn modifiers_changed(&self, mods: &Modifiers) {
+        if !self.hovered.get() || self.drag.get().is_some() {
+            return;
+        }
+        let now = self.pane_cursor.get_untracked();
+        if self.pane_drag_held(mods) {
+            if now != Cursor::Grab {
+                self.pane_cursor.set(Cursor::Grab);
+            }
+        } else if now == Cursor::Grab {
+            self.pane_cursor.set(Cursor::Text);
+        }
+    }
+
     fn emit_pane_drag(&self, phase: &str, at: Point<Points>) {
         self.cx.emit(NexTerminalEvent::PaneDrag(SharedString::from(phase.to_owned()), at.x.0 as f64, at.y.0 as f64));
     }
@@ -657,7 +688,7 @@ impl View_ {
         // the program while there is more than one pane.)
         if self.pane_drag_held(&mods) {
             self.drag.set(Some(DragKind::Pane));
-            self.pane_cursor.set(Cursor::Default);
+            self.pane_cursor.set(Cursor::Grabbing);
             self.emit_pane_drag("start", e.page_position);
             return;
         }
@@ -720,8 +751,10 @@ impl View_ {
         }
         let (col, row) = self.cell_at(e.position);
         let held = e.modifiers.ctrl || e.modifiers.cmd;
-        let want = if grab || over_sb {
+        let want = if over_sb {
             Cursor::Default
+        } else if grab {
+            Cursor::Grab
         } else if e.pressed_button.is_none() && self.open_links.get_untracked() && (held || !self.tracking()) && self.link_at(col, row).is_some() {
             Cursor::Pointer
         } else {
@@ -775,7 +808,7 @@ impl View_ {
     fn mouse_up(&self, e: &MouseEvent) {
         if let Some(DragKind::Pane) = self.drag.get() {
             self.drag.set(None);
-            self.pane_cursor.set(if self.pane_drag_held(&e.modifiers) { Cursor::Default } else { Cursor::Text });
+            self.pane_cursor.set(if self.pane_drag_held(&e.modifiers) { Cursor::Grab } else { Cursor::Text });
             self.emit_pane_drag("end", e.page_position);
             return;
         }
@@ -784,7 +817,13 @@ impl View_ {
             self.scrollbar_dragging.set(false);
             let over_sb = self.scrollbar_state().is_some() && self.in_scrollbar_track(e.position);
             self.scrollbar_hover.set(over_sb);
-            self.pane_cursor.set(if over_sb || self.pane_drag_held(&e.modifiers) { Cursor::Default } else { Cursor::Text });
+            self.pane_cursor.set(if over_sb {
+                Cursor::Default
+            } else if self.pane_drag_held(&e.modifiers) {
+                Cursor::Grab
+            } else {
+                Cursor::Text
+            });
             return;
         }
         match self.drag.take() {
@@ -1274,6 +1313,7 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         sink: element_ref(),
         focused: signal(false),
         pane_cursor: signal(Cursor::Text),
+        hovered: Rc::new(Cell::new(false)),
         composition: signal(None),
         metrics,
         pad,
@@ -1806,7 +1846,13 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         .on_mouse_move(move |e: &MouseEvent| mv.mouse_move(e))
         .on_mouse_enter({
             let cx = hover_cx.clone();
-            move |_: &MouseEvent| cx.emit(NexTerminalEvent::Hover(true))
+            let v = v.clone();
+            move |_: &MouseEvent| {
+                v.hovered.set(true);
+                let h = v.clone();
+                HOVERED.with(|c| *c.borrow_mut() = Some(Rc::new(move |m: &Modifiers| h.modifiers_changed(m))));
+                cx.emit(NexTerminalEvent::Hover(true))
+            }
         })
         .on_mouse_leave({
             let cx = hover_cx.clone();
@@ -1815,10 +1861,18 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
                 if !matches!(v.drag.get(), Some(DragKind::Scrollbar { .. })) {
                     v.scrollbar_hover.set(false);
                 }
+                v.hovered.set(false);
+                if v.pane_cursor.get_untracked() == Cursor::Grab {
+                    v.pane_cursor.set(Cursor::Text);
+                }
                 cx.emit(NexTerminalEvent::Hover(false))
             }
         })
         .on_mouse_up(move |e: &MouseEvent| up.mouse_up(e))
+        // Keys reach the focused pane's terminal; the pane under the pointer
+        // may be another one.
+        .on_key_down(|e: &KeyEvent| hovered_modifiers_changed(&e.modifiers))
+        .on_key_up(|e: &KeyEvent| hovered_modifiers_changed(&e.modifiers))
         .on_wheel(move |e: &WheelEvent| wh.wheel(e))
         .on_file_drag_enter({
             let cx = hover_cx.clone();

@@ -104,10 +104,14 @@ pub fn full_palette(p: &Palette) -> [(u8, u8, u8); 256] {
 /// byte budget only bounds memory.
 const BYTES_PER_LINE: usize = 2048;
 
+/// The cell size, in pixels, until a client gives its own.
+pub const DEFAULT_CELL: (u16, u16) = (8, 16);
+
 pub struct Emulator {
     term: Terminal,
     events: Vec<EmuEvent>,
     palette: Palette,
+    cell: (u16, u16),
 }
 
 impl std::fmt::Debug for Emulator {
@@ -125,7 +129,7 @@ impl Emulator {
             max_scrollback: scrollback.saturating_mul(BYTES_PER_LINE),
         })
         .expect("libghostty-vt terminal");
-        let mut e = Emulator { term, events: Vec::new(), palette: Palette::default() };
+        let mut e = Emulator { term, events: Vec::new(), palette: Palette::default(), cell: DEFAULT_CELL };
         let _ = e.term.set_scrollback_max_lines(Some(scrollback + scrollback / 8 + 256));
         e.configure();
         e
@@ -136,7 +140,7 @@ impl Emulator {
         let mut term = snapshot::Decoder::from_slice(bytes).decode().map_err(|e| format!("snapshot: {e:?}"))?;
         let _ = term.set_scrollback_max_bytes(Some(scrollback.saturating_mul(BYTES_PER_LINE)));
         let _ = term.set_scrollback_max_lines(Some(scrollback + scrollback / 8 + 256));
-        let mut e = Emulator { term, events: Vec::new(), palette: Palette::default() };
+        let mut e = Emulator { term, events: Vec::new(), palette: Palette::default(), cell: DEFAULT_CELL };
         e.configure();
         Ok(e)
     }
@@ -147,6 +151,8 @@ impl Emulator {
         self.term.set_xtversion(Some(format!("Nex {}", crate::server::VERSION)));
         self.term.set_clipboard_write_policy(ghostty_vt::terminal::ClipboardWritePolicy::Allow);
         self.term.set_size_reports(true);
+        // Size queries go unanswered until the terminal is given a cell size.
+        let _ = self.term.resize(self.cols(), self.rows(), self.cell.0.into(), self.cell.1.into());
         let _ = self.term.set_continuation_max_bytes(64 * 1024);
         self.apply_palette();
     }
@@ -206,7 +212,18 @@ impl Emulator {
         if self.cols() == cols && self.rows() == rows {
             return;
         }
-        let _ = self.term.resize(cols, rows, 8, 16);
+        let _ = self.term.resize(cols, rows, self.cell.0.into(), self.cell.1.into());
+    }
+
+    /// The size of a cell in pixels, as the client draws it: what size
+    /// queries (CSI 14/16 t) answer, and what Kitty images are placed with.
+    pub fn set_cell_size(&mut self, width: u16, height: u16) {
+        let cell = (width.max(1), height.max(1));
+        if self.cell == cell {
+            return;
+        }
+        self.cell = cell;
+        let _ = self.term.resize(self.cols(), self.rows(), cell.0.into(), cell.1.into());
     }
 
     pub fn cols(&self) -> u16 {
@@ -373,6 +390,30 @@ mod tests {
         a.feed(b"\x1b[?1049l");
         assert_eq!(a.text(), b.text());
         assert!(b.text().contains("line 0 中文"));
+    }
+
+    #[test]
+    fn size_queries_answer_the_cell_size() {
+        let mut e = Emulator::new(80, 24, 100);
+        e.resize(100, 30);
+        e.set_cell_size(7, 15);
+        e.feed(b"\x1b[16t\x1b[14t");
+        let replies: Vec<u8> = e
+            .take_events()
+            .into_iter()
+            .filter_map(|ev| if let EmuEvent::Reply(b) = ev { Some(b) } else { None })
+            .flatten()
+            .collect();
+        assert_eq!(String::from_utf8_lossy(&replies), "\x1b[6;15;7t\x1b[4;450;700t");
+    }
+
+    #[test]
+    fn a_new_terminal_answers_the_default_cell_size() {
+        let mut e = Emulator::new(80, 24, 100);
+        e.set_cell_size(8, 16);
+        e.resize(80, 24);
+        e.feed(b"\x1b[16t");
+        assert_eq!(e.take_events(), vec![EmuEvent::Reply(b"\x1b[6;16;8t".to_vec())]);
     }
 
     #[test]

@@ -29,8 +29,8 @@ pub struct Connection {
     pub info: ServerInfo,
     pub address: String,
     /// The protocol the server speaks: below [`PROTOCOL_VERSION`] for an
-    /// older server still running (5: no hidden panes, 4: no floating
-    /// panes either).
+    /// older server still running (6: no cell size, 5: no hidden panes, 4:
+    /// no floating panes either).
     pub protocol: u32,
 }
 
@@ -93,7 +93,7 @@ struct Hello {
 impl Hello {
     fn run(self, sink: impl Fn(ClientEvent) + Send + 'static) -> io::Result<Connection> {
         let Hello { mut writer, mut reader, client_id, info, address, protocol } = self;
-        let legacy = protocol != PROTOCOL_VERSION;
+        let legacy = protocol < MODEL_PROTOCOL;
         let (tx, rx) = channel::<ClientMsg>();
         thread::Builder::new().name("nex-client-out".into()).spawn(move || {
             while let Ok(msg) = rx.recv() {

@@ -16,12 +16,17 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The protocols before this one, newest first. A server still speaks them
 /// to older apps, and an app to an older server still running its
-/// sessions: 5 has no hidden panes, 4 no floating panes either.
-pub const LEGACY_PROTOCOLS: [u32; 2] = [5, 4];
+/// sessions: 6 has no [`ClientMsg::ResizeWithCell`], 5 no hidden panes, 4
+/// no floating panes either.
+pub const LEGACY_PROTOCOLS: [u32; 3] = [6, 5, 4];
+
+/// The oldest protocol whose [`Model`] is this one: older ones read and
+/// write it through [`legacy`].
+pub const MODEL_PROTOCOL: u32 = 6;
 
 /// The largest frame either side accepts (a snapshot of a full scrollback
 /// fits well under this).
@@ -433,6 +438,9 @@ pub enum ClientMsg {
     /// A theme the client wants the terminal's default colours to be (OSC
     /// 10/11/4 answers): `None` returns to the server's.
     Ping { nonce: u64 },
+    /// [`ClientMsg::Resize`], with the size of a cell as this client draws
+    /// it, in device pixels, as it reports the mouse (protocol 7).
+    ResizeWithCell { pane: PaneId, cols: u16, rows: u16, cell_width: u16, cell_height: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

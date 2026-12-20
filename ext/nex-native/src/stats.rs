@@ -343,6 +343,9 @@ pub fn outgoing(msg: &ClientMsg) {
     let kind = m.variants[0].unwrap_or("?");
     let detail = match msg {
         ClientMsg::Resize { cols, rows, .. } => Some(format!("{cols}×{rows}")),
+        ClientMsg::ResizeWithCell { cols, rows, cell_width, cell_height, .. } => {
+            Some(format!("{cols}×{rows}, cells {cell_width}×{cell_height}"))
+        }
         ClientMsg::Request { .. } => m.variants[1].map(str::to_owned),
         _ => None,
     };

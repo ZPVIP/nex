@@ -80,6 +80,8 @@ pub struct PaneTerm {
     pub attached: Cell<bool>,
     /// The size last asked of the server, so it is sent once.
     pub requested: Cell<(u16, u16)>,
+    /// The cell size in pixels last given to the server.
+    pub requested_cell: Cell<(u16, u16)>,
     /// The title the program set (OSC 0/2).
     pub title: RefCell<String>,
 }
@@ -231,6 +233,7 @@ impl Store {
                 ready: signal(false),
                 attached: Cell::new(false),
                 requested: Cell::new((0, 0)),
+                requested_cell: Cell::new((0, 0)),
                 title: RefCell::new(String::new()),
             })
         });
@@ -246,14 +249,21 @@ impl Store {
         }
     }
 
-    /// Asks the server to show `pane` at `cols` × `rows` (the owner's size
-    /// applies; the reply comes as `Resized`).
-    pub fn request_size(&self, t: &PaneTerm, cols: u16, rows: u16) {
-        if t.requested.get() == (cols, rows) {
+    /// Asks the server to show `pane` at `cols` × `rows`, with cells of
+    /// `cell` pixels (the owner's size applies; the reply comes as
+    /// `Resized`).
+    pub fn request_size(&self, t: &PaneTerm, cols: u16, rows: u16, cell: (u16, u16)) {
+        if t.requested.get() == (cols, rows) && t.requested_cell.get() == cell {
             return;
         }
         t.requested.set((cols, rows));
-        self.send(ClientMsg::Resize { pane: t.id, cols, rows });
+        t.requested_cell.set(cell);
+        let with_cell = self.conn.borrow().as_ref().is_some_and(|c| c.protocol >= 7);
+        self.send(if with_cell {
+            ClientMsg::ResizeWithCell { pane: t.id, cols, rows, cell_width: cell.0, cell_height: cell.1 }
+        } else {
+            ClientMsg::Resize { pane: t.id, cols, rows }
+        });
     }
 
     pub fn input(&self, pane: PaneId, data: Vec<u8>) {
@@ -357,6 +367,7 @@ impl Store {
         for t in self.terms.borrow().values() {
             t.attached.set(false);
             t.requested.set((0, 0));
+            t.requested_cell.set((0, 0));
         }
         let terms: Vec<Rc<PaneTerm>> = self.terms.borrow().values().cloned().collect();
         for t in &terms {

@@ -199,7 +199,7 @@ enum EmuCmd {
     Output(Vec<u8>),
     Attach { client: ClientId, tx: FrameTx },
     Detach { client: ClientId },
-    Resize { cols: u16, rows: u16 },
+    Resize { cols: u16, rows: u16, cell: Option<(u16, u16)> },
     Clear { screen: bool },
     Format { format: TextFormat, reply: Sender<Result<String, String>> },
 }
@@ -218,7 +218,10 @@ struct Pane {
     program_title: Option<String>,
     last_output: Instant,
     /// Each client's declared size, so ownership can move back.
-    sizes: HashMap<ClientId, (u16, u16)>,
+    sizes: HashMap<ClientId, Size>,
+    /// The owner's cell size in pixels; `None` for an owner on protocol 6,
+    /// which gets the default.
+    cell: Option<(u16, u16)>,
     command: Vec<String>,
     /// The initial executable name (shell) spawned for the pane; used as the
     /// fallback when live foreground process inspection returns nothing.
@@ -347,7 +350,7 @@ impl State {
         let frame = encode(&ServerMsg::Model(model.clone()));
         let mut legacy: HashMap<u32, Frame> = HashMap::new();
         for c in self.clients.values() {
-            if c.protocol != PROTOCOL_VERSION {
+            if c.protocol < MODEL_PROTOCOL {
                 let f = legacy
                     .entry(c.protocol)
                     .or_insert_with(|| Arc::new(crate::proto::legacy::model_frame(&model, c.protocol).unwrap_or_default()));
@@ -457,6 +460,7 @@ impl State {
                 program_title: None,
                 last_output: Instant::now(),
                 sizes: HashMap::new(),
+                cell: None,
                 command,
                 start_program: program,
                 start_cwd: cwd,
@@ -1082,12 +1086,18 @@ impl State {
         let _ = p.emu.send(EmuCmd::Attach { client, tx });
     }
 
-    fn resize(&mut self, client: ClientId, pane: PaneId, cols: u16, rows: u16) {
-        let (cols, rows) = (cols.clamp(2, 1000), rows.clamp(1, 500));
+    /// `cell` is the client's cell size in pixels; `None` from a client
+    /// on protocol 6, which does not give one.
+    fn resize(&mut self, client: ClientId, pane: PaneId, cols: u16, rows: u16, cell: Option<(u16, u16)>) {
+        let size = Size {
+            cols: cols.clamp(2, 1000),
+            rows: rows.clamp(1, 500),
+            cell: cell.map(|(w, h)| (w.clamp(1, 1000), h.clamp(1, 1000))),
+        };
         let Some(p) = self.panes.get_mut(&pane) else {
             return;
         };
-        p.sizes.insert(client, (cols, rows));
+        p.sizes.insert(client, size);
         // The owner's size applies; a client becomes owner when nobody is.
         if p.info.owner.is_none() || !self.clients.contains_key(&p.info.owner.unwrap_or(0)) {
             p.info.owner = Some(client);
@@ -1095,7 +1105,7 @@ impl State {
         if p.info.owner != Some(client) {
             return;
         }
-        apply_size(p, cols, rows);
+        apply_size(p, size);
         self.touch();
     }
 
@@ -1106,8 +1116,8 @@ impl State {
         // Typing takes ownership of the size.
         if p.info.owner != Some(client) {
             p.info.owner = Some(client);
-            if let Some(&(c, r)) = p.sizes.get(&client) {
-                apply_size(p, c, r);
+            if let Some(&size) = p.sizes.get(&client) {
+                apply_size(p, size);
             }
             self.dirty = true;
         }
@@ -1124,9 +1134,9 @@ impl State {
             if p.info.owner == Some(client) {
                 // Hand the size to another client that declared one.
                 p.info.owner = None;
-                if let Some((&other, &(c, r))) = p.sizes.iter().next() {
+                if let Some((&other, &size)) = p.sizes.iter().next() {
                     p.info.owner = Some(other);
-                    apply_size(p, c, r);
+                    apply_size(p, size);
                 }
             }
         }
@@ -1134,14 +1144,26 @@ impl State {
     }
 }
 
-fn apply_size(p: &mut Pane, cols: u16, rows: u16) {
-    if p.info.cols == cols && p.info.rows == rows {
+/// A size a client declared for a pane.
+#[derive(Clone, Copy)]
+struct Size {
+    cols: u16,
+    rows: u16,
+    cell: Option<(u16, u16)>,
+}
+
+fn apply_size(p: &mut Pane, Size { cols, rows, cell }: Size) {
+    // A client without a cell size (protocol 6) reports the mouse in its own
+    // units, which the default cell matches, as before.
+    if p.info.cols == cols && p.info.rows == rows && p.cell == cell {
         return;
     }
     p.info.cols = cols;
     p.info.rows = rows;
-    let _ = p.emu.send(EmuCmd::Resize { cols, rows });
-    let _ = p.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+    p.cell = cell;
+    let _ = p.emu.send(EmuCmd::Resize { cols, rows, cell });
+    let (pixel_width, pixel_height) = cell.map_or((0, 0), |(w, h)| (cols.saturating_mul(w), rows.saturating_mul(h)));
+    let _ = p.master.resize(PtySize { rows, cols, pixel_width, pixel_height });
 }
 
 fn list_dir(path: &str) -> Result<DirListing, String> {
@@ -1213,7 +1235,9 @@ fn pane_emulator(
             EmuCmd::Detach { client } => {
                 subscribers.remove(&client);
             }
-            EmuCmd::Resize { cols, rows } => {
+            EmuCmd::Resize { cols, rows, cell } => {
+                let (w, h) = cell.unwrap_or(crate::emu::DEFAULT_CELL);
+                emu.set_cell_size(w, h);
                 emu.resize(cols, rows);
                 let frame = encode(&ServerMsg::Resized { pane, cols, rows });
                 subscribers.retain(|_, tx| tx.send(frame.clone()));
@@ -1259,7 +1283,9 @@ fn handle_other(pane: PaneId, emu: &mut Emulator, subscribers: &mut HashMap<Clie
         EmuCmd::Detach { client } => {
             subscribers.remove(&client);
         }
-        EmuCmd::Resize { cols, rows } => {
+        EmuCmd::Resize { cols, rows, cell } => {
+            let (w, h) = cell.unwrap_or(crate::emu::DEFAULT_CELL);
+            emu.set_cell_size(w, h);
             emu.resize(cols, rows);
             let frame = encode(&ServerMsg::Resized { pane, cols, rows });
             subscribers.retain(|_, tx| tx.send(frame.clone()));
@@ -1788,8 +1814,7 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
             return;
         }
     }
-    let legacy = protocol != PROTOCOL_VERSION;
-    if legacy && !LEGACY_PROTOCOLS.contains(&protocol) {
+    if protocol != PROTOCOL_VERSION && !LEGACY_PROTOCOLS.contains(&protocol) {
         reject(&mut writer, &format!("Protocol {protocol} is not supported; the server speaks {PROTOCOL_VERSION}."));
         return;
     }
@@ -1801,7 +1826,7 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
         let mut info = st.info.clone();
         info.clients = st.clients.len() as u32;
         let _ = tx.send(encode(&ServerMsg::Welcome { client: id, info }));
-        let model = if legacy {
+        let model = if protocol < MODEL_PROTOCOL {
             Arc::new(crate::proto::legacy::model_frame(&st.model(), protocol).unwrap_or_default())
         } else {
             encode(&ServerMsg::Model(st.model()))
@@ -1860,7 +1885,10 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
                 }
             }
             ClientMsg::Input { pane, data } => st.input(client, pane, data),
-            ClientMsg::Resize { pane, cols, rows } => st.resize(client, pane, cols, rows),
+            ClientMsg::Resize { pane, cols, rows } => st.resize(client, pane, cols, rows, None),
+            ClientMsg::ResizeWithCell { pane, cols, rows, cell_width, cell_height } => {
+                st.resize(client, pane, cols, rows, Some((cell_width, cell_height)))
+            }
             ClientMsg::Ping { nonce } => st.send_to(client, &ServerMsg::Pong { nonce }),
         }
     }

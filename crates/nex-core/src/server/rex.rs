@@ -6,7 +6,7 @@
 //! method subset onto the existing server state. The existing Nex
 //! protocol is unchanged; both clients can share the same sessions.
 
-use super::{Client, EmuCmd, Frame, FrameTx, Pane, Session, State, apply_size};
+use super::{Client, EmuCmd, Frame, FrameTx, Pane, Session, Size, State, apply_size};
 use crate::emu::TextFormat;
 use crate::layout::{self, Rect};
 use crate::proto::*;
@@ -1960,7 +1960,8 @@ fn handle_block_method(rt: &Arc<Runtime>, conn: &Arc<Conn>, payload: Value) -> R
         let Some(pane) = st.panes.get_mut(&bid) else {
             return Err(not_found("block not found"));
         };
-        apply_size(pane, cols, rows);
+        let cell = pane.cell;
+        apply_size(pane, Size { cols, rows, cell });
         return Ok(json!({}));
     }
     if matches!(method, "set_theme" | "com.superlogical.terminal.set_theme") {

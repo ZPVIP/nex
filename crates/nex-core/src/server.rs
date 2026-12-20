@@ -399,6 +399,10 @@ impl State {
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "Nex");
         cmd.env("TERM_PROGRAM_VERSION", VERSION);
+        #[cfg(target_os = "macos")]
+        if let Some(lang) = default_lang() {
+            cmd.env("LANG", lang);
+        }
         cmd.env("NEX_PANE_ID", id.to_string());
         cmd.env("NEX", "1");
         // Nex's `rex` command, for Rex plugins' programs (`rex do …`).
@@ -1611,6 +1615,80 @@ fn foreground_program(master: &(dyn MasterPty + Send)) -> Option<String> {
     let raw = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let name = raw.trim();
     if name.is_empty() { None } else { Some(name.to_owned()) }
+}
+
+/// The `LANG` panes get when Nex has no locale, as when it starts from the
+/// Dock: the system's language in UTF-8, as Rex and Terminal set. Without it,
+/// `pbcopy` reads UTF-8 as Mac Roman and `❯` becomes `‚ùØ`.
+#[cfg(target_os = "macos")]
+fn default_lang() -> Option<&'static str> {
+    static LANG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LANG.get_or_init(|| {
+        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        if set("LANG") || set("LC_ALL") || set("LC_CTYPE") {
+            return None;
+        }
+        let system = system_locale();
+        Some(utf8_locale(system.as_ref().map(|(l, r)| (l.as_str(), r.as_str()))))
+    })
+    .as_deref()
+}
+
+/// The system's language and region codes, as `("fr", "FR")`.
+#[cfg(target_os = "macos")]
+fn system_locale() -> Option<(String, String)> {
+    use std::ffi::{CStr, c_char, c_void};
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFLocaleLanguageCode: *const c_void;
+        static kCFLocaleCountryCode: *const c_void;
+        fn CFLocaleCopyCurrent() -> *const c_void;
+        fn CFLocaleGetValue(locale: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFStringGetCString(s: *const c_void, buf: *mut c_char, size: isize, encoding: u32) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+    const UTF8: u32 = 0x0800_0100;
+    let string = |s: *const c_void| -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        let mut buf = [0 as c_char; 64];
+        // SAFETY: `s` is a CFString; the call writes at most `buf.len()` bytes, NUL included.
+        if unsafe { CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as isize, UTF8) } == 0 {
+            return None;
+        }
+        // SAFETY: on success `buf` holds a NUL-terminated string.
+        unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().ok().map(str::to_owned)
+    };
+    // SAFETY: the values belong to `locale` and are read before it is released.
+    unsafe {
+        let locale = CFLocaleCopyCurrent();
+        if locale.is_null() {
+            return None;
+        }
+        let lang = string(CFLocaleGetValue(locale, kCFLocaleLanguageCode));
+        let region = string(CFLocaleGetValue(locale, kCFLocaleCountryCode));
+        CFRelease(locale);
+        lang.zip(region)
+    }
+}
+
+/// `fr_FR.UTF-8` when the C library has that locale (it has no `en_FR`),
+/// else `en_US.UTF-8`.
+#[cfg(target_os = "macos")]
+fn utf8_locale(lang_region: Option<(&str, &str)>) -> String {
+    if let Some((lang, region)) = lang_region {
+        let name = format!("{lang}_{region}.UTF-8");
+        if let Ok(c) = std::ffi::CString::new(name.as_str()) {
+            // SAFETY: `c` is NUL-terminated; a locale it returns is freed at once.
+            let loc = unsafe { libc::newlocale(libc::LC_CTYPE_MASK, c.as_ptr(), std::ptr::null_mut()) };
+            if !loc.is_null() {
+                unsafe { libc::freelocale(loc) };
+                return name;
+            }
+        }
+    }
+    "en_US.UTF-8".into()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

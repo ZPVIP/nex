@@ -591,6 +591,22 @@ fn an_owner_without_a_cell_size_gets_the_default() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn utf8_locale_falls_back_to_en_us() {
+    assert_eq!(utf8_locale(Some(("fr", "FR"))), "fr_FR.UTF-8");
+    assert_eq!(utf8_locale(Some(("zh", "CN"))), "zh_CN.UTF-8");
+    assert_eq!(utf8_locale(Some(("en", "FR"))), "en_US.UTF-8");
+    assert_eq!(utf8_locale(None), "en_US.UTF-8");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_locale_reads_language_and_region() {
+    let (lang, region) = system_locale().unwrap();
+    assert!(lang.len() >= 2 && region.len() >= 2, "{lang}_{region}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn launch_name_keeps_a_symlink_name() {
     let dir = std::env::temp_dir().join(format!("nex-launch-name-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

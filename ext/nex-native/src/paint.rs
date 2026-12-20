@@ -432,6 +432,12 @@ impl Renderer {
                     color: snapshot.cursor_color().ok().flatten().map(Into::into),
                 }
             }
+            // A hidden cursor still marks where the program reads input
+            // (TUIs hide it and draw their own): the input method follows it.
+            Some(c) if c.viewport.is_some() => {
+                let v = c.viewport.unwrap();
+                CursorPaint { x: v.x, y: v.y, ..CursorPaint::default() }
+            }
             _ => CursorPaint::default(),
         };
         let _ = snapshot.clean();
@@ -705,6 +711,15 @@ mod tests {
         // The separator matches the blue background before it; the text fades.
         assert_eq!(row0.boxes[0].color, row0.bgs[0].2);
         assert_ne!(row0.texts[0].fg, Rgb::from(theme.palette.ansi[1]));
+    }
+
+    #[test]
+    fn a_hidden_cursor_keeps_its_cell() {
+        let mut e = Emulator::new(10, 3, 10);
+        e.feed(b"\x1b[?25l\x1b[2;5H");
+        let f = frame(&e);
+        assert!(!f.cursor.visible);
+        assert_eq!((f.cursor.x, f.cursor.y), (4, 1));
     }
 
     #[test]

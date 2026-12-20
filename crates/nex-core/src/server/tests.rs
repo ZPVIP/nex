@@ -531,3 +531,19 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
     assert!(m.session(1).unwrap().hidden.is_empty());
     assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 5]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn launch_name_keeps_a_symlink_name() {
+    let dir = std::env::temp_dir().join(format!("nex-launch-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("claude");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    let mut child = std::process::Command::new(&link).arg("30").spawn().unwrap();
+    let name = launch_name(child.id() as libc::c_int);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(name.as_deref(), Some("claude"));
+}

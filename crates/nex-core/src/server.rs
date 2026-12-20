@@ -1510,6 +1510,9 @@ fn foreground_program(master: &(dyn MasterPty + Send)) -> Option<String> {
     if pid <= 0 {
         return None;
     }
+    if let Some(name) = launch_name(pid) {
+        return Some(name);
+    }
     let mut path_buf = [0u8; 4096];
     // SAFETY: `path_buf` is valid writable memory of `path_buf.len()` bytes; `proc_pidpath` writes a UTF-8 path.
     let len = unsafe { proc_pidpath(pid, path_buf.as_mut_ptr().cast(), path_buf.len() as u32) };
@@ -1538,6 +1541,39 @@ fn foreground_program(master: &(dyn MasterPty + Send)) -> Option<String> {
         }
     }
     None
+}
+
+/// The file name of the path the process was started from, before symlinks are
+/// followed: `proc_pidpath` and `proc_name` read `claude` linked to
+/// `versions/2.1.0` as `2.1.0`.
+#[cfg(target_os = "macos")]
+fn launch_name(pid: libc::c_int) -> Option<String> {
+    let mut argmax: libc::c_int = 0;
+    let mut argmax_len = size_of::<libc::c_int>();
+    let mut argmax_mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    // SAFETY: `argmax` is a valid writable c_int and `argmax_len` is its size.
+    let rc = unsafe {
+        libc::sysctl(argmax_mib.as_mut_ptr(), 2, (&raw mut argmax).cast(), &mut argmax_len, std::ptr::null_mut(), 0)
+    };
+    if rc != 0 || argmax <= 0 {
+        return None;
+    }
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut buf = vec![0u8; argmax as usize];
+    let mut len = buf.len();
+    // SAFETY: `buf` is valid writable memory of `len` bytes, and `sysctl` writes at most `len` bytes.
+    let rc = unsafe {
+        libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+    };
+    if rc != 0 {
+        return None;
+    }
+    // The buffer starts with `argc` as a C int, then the NUL-terminated exec path.
+    let rest = buf.get(size_of::<libc::c_int>()..len.min(buf.len()))?;
+    let end = rest.iter().position(|&b| b == 0)?;
+    let exec_path = std::str::from_utf8(&rest[..end]).ok()?;
+    let name = Path::new(exec_path).file_name()?.to_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(target_os = "linux")]

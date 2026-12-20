@@ -1,7 +1,7 @@
 {
   "name": "Nex",
   "id": "com.huacnlee.nex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "build": 1,
   "appearance": "system",
   "theme": "theme.json",

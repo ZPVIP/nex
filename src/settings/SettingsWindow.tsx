@@ -6,8 +6,8 @@
 import { cleanup, computed, effect, platform, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, type WindowRef } from "nsh/desktop";
-import { settingsOpen, settingsPage } from "../state/ui";
-import { AppIcon, color, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, type IconName } from "../ui";
+import { ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
+import { AppIcon, color, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
 import { ThemesPage } from "./ThemesPage";
 import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
@@ -111,6 +111,7 @@ function SidebarRow(props: { page: PageDef }) {
 /** Whether the Settings window is the active one. */
 const settingsWindow = signal<WindowRef | null>(null);
 const focused = computed(() => settingsWindow()?.state()?.focused ?? true);
+const settingsMaximized = computed(() => settingsWindow()?.state()?.mode === "maximized");
 
 function Sidebar() {
   const query = signal("");
@@ -199,6 +200,7 @@ function DetailTitleBar(props: { title: string }) {
           <IconButton variant="toolbar" icon="dots" label="Configuration" testID="shortcuts-menu" onPress={() => void shortcutsMenu()} />
         ) : null}
       </View>
+      {ownWindowControls ? <WindowControls class="self-start" maximized={settingsMaximized()} height={32} /> : null}
     </TitleBar>
   );
 }
@@ -249,7 +251,11 @@ export function SettingsWindow() {
       }}
       onOpenChange={(e) => settingsOpen.set(e.open)}
       title={`Settings - ${title()}`}
-      titleBar={{ style: "hidden", height: 52 }}
+      // macOS keeps its traffic lights in a hidden title bar; elsewhere the
+      // window is frameless and draws its own buttons (32 pt, as the main
+      // window's), since the system's grow to the bar's full 52 pt.
+      titleBar={ownWindowControls ? undefined : { style: "hidden", height: 52 }}
+      frame={ownWindowControls ? "none" : undefined}
       // Over the middle of the main window, sized to fit beside it.
       parent="main"
       defaultPosition="parentCenter"

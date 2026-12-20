@@ -23,7 +23,7 @@ pub struct Metrics {
     pub bold_italic: String,
     pub cell_w: f32,
     /// The font's own advance per character; `cell_w` differs from it by
-    /// the character spacing setting.
+    /// the character spacing setting and by rounding to whole device pixels.
     pub advance: f32,
     pub line_h: f32,
     /// The baseline, from the row's top.
@@ -147,9 +147,10 @@ pub fn draw(paint: &RowPaint, m: &Metrics) -> Painter {
         }
         pen.fill(color(r.fg, r.alpha));
         let x = if r.centred { r.col as f32 * cw + r.cells as f32 * cw / 2.0 } else { r.col as f32 * cw };
-        // With character spacing the grid is wider or narrower than the
-        // font's own advance, so a run drawn whole would drift off its
-        // cells: each character goes to its own cell instead.
+        // With character spacing, or cells rounded to whole device pixels,
+        // the grid is wider or narrower than the font's own advance, so a
+        // run drawn whole would drift off its cells: each character goes to
+        // its own cell instead.
         if !r.centred && (cw - m.advance).abs() > 0.01 {
             if let Some(clusters) = cell_clusters(&r.text, r.cells) {
                 for (i, c) in clusters.iter().enumerate() {

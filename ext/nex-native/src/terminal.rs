@@ -1202,6 +1202,14 @@ fn family_list(list: &str, mut monospaced: impl FnMut(&str) -> bool, fallback: &
     out.join(", ")
 }
 
+/// A cell's width in points: the font's advance plus the character
+/// spacing, on whole device pixels, so each column starts on one and a
+/// character is drawn alike in every column.
+fn cell_width(advance: f32, spacing: f32, ratio: f32) -> f32 {
+    let ratio = ratio.max(f32::MIN_POSITIVE);
+    ((advance + spacing).max(1.0) * ratio).round().max(1.0) / ratio
+}
+
 fn default_family() -> &'static str {
     if cfg!(windows) {
         "Cascadia Mono, Cascadia Code, Consolas, monospace"
@@ -1229,7 +1237,7 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         let font = format!("{size}px {family}");
         let tm = text_metrics(&font, "0000000000");
         let advance = tm.width.0 / 10.0;
-        let cell_w = (advance + props.letter_spacing.get() as f32).max(1.0);
+        let cell_w = cell_width(advance, props.letter_spacing.get() as f32, pixel_ratio());
         let line_h = (size * props.line_height.get().clamp(0.8, 3.0) as f32).round().max(1.0);
         let (ascent, descent) = (tm.ascent.0, tm.descent.0);
         let baseline = ((line_h - (ascent + descent)) / 2.0 + ascent).round();
@@ -2024,6 +2032,16 @@ mod tests {
         assert!(!next.glides_from(None, Duration::ZERO));
         assert!(!CursorCell { pane: 2, ..next }.glides_from(Some(&at), Duration::ZERO));
         assert!(!CursorCell { grid: (9.0, 20.0, 10.0, 6.0), ..next }.glides_from(Some(&at), Duration::ZERO));
+    }
+
+    #[test]
+    fn cells_are_whole_device_pixels() {
+        // Cascadia Mono's advance at 16 points.
+        assert_eq!(cell_width(9.375, 0.0, 2.0), 9.5);
+        assert_eq!(cell_width(9.375, 0.0, 1.0), 9.0);
+        assert_eq!(cell_width(9.375, 0.5, 2.0), 10.0);
+        assert_eq!(cell_width(8.0, 0.0, 2.0), 8.0);
+        assert_eq!(cell_width(0.2, 0.0, 2.0), 1.0);
     }
 
     #[test]

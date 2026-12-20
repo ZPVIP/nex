@@ -44,11 +44,20 @@ function shortcutOf(id: string): string | undefined {
   return c ? bindingsOf(c)[0] : undefined;
 }
 
-function terminalMenu(pane: number, hasSelection: boolean, at?: { x: number; y: number }) {
+/** The pane's menu. With nothing selected here while the program takes the
+ * mouse (Claude Code's full-screen view), a drag selected in the program:
+ * Copy then sends it Ctrl+C, the key that copies there, as Paste sends
+ * Ctrl+V for an image. */
+function terminalMenu(pane: number, hasSelection: boolean, programSelects: boolean, at?: { x: number; y: number }) {
   const multi = (currentTab() ? layoutPanes(currentTab()!.layout).length : 1) > 1;
   return Menu.popup(
     [
-      { label: "Copy", shortcut: shortcutOf("pane.copy"), disabled: !hasSelection, onSelect: () => commandsById.get("pane.copy")!.run() },
+      {
+        label: "Copy",
+        shortcut: shortcutOf("pane.copy"),
+        disabled: !hasSelection && !programSelects,
+        onSelect: () => (hasSelection ? commandsById.get("pane.copy")!.run() : terminalRef(pane)?.sendText("\x03")),
+      },
       { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
       { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
       { type: "separator" },
@@ -224,7 +233,7 @@ function PaneCard(props: {
           // too) drags the window, a click there still focuses the pane.
           desktop={{ windowDrag: props.titleBar ? true : undefined }}
           onPress={() => A.focusPane(props.id)}
-          onContextMenu={() => terminalMenu(props.id, !!selectedPanes()[props.id])}
+          onContextMenu={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)}
         >
           {/* The title: what the pane drags by (elsewhere, Super-drag on the
               terminal), lit on hover (Rex). A lone pane has nowhere to go:
@@ -343,7 +352,10 @@ function PaneCard(props: {
             }, 0);
           }
         }}
-        onContextMenu={async () => terminalMenu(props.id, !!(await ref?.hasSelection()))}
+        onContextMenu={async () => {
+          const has = !!(await ref?.hasSelection());
+          terminalMenu(props.id, has, !has && !!(await ref?.tracksMouse()));
+        }}
         onSelectionChange={(e) => selectedPanes.update((m) => ({ ...m, [props.id]: e.selected }))}
         onCopy={(e) => {
           if (settings().copyOnSelect) Clipboard.writeText(e.text);

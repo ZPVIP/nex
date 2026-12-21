@@ -265,7 +265,7 @@ export const defaultSettings: Settings = {
   terminalNotifications: true,
   commandNotifications: true,
   commandMinSeconds: 10,
-  commandSound: "ready",
+  commandSound: "success",
   developerMode: false,
   showFps: false,
   terminalAnchoring: "top",

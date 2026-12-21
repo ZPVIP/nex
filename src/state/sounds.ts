@@ -1,4 +1,4 @@
-// The notification chimes (assets/sounds, made by scripts/gen-sounds.py),
+// The notification chimes (assets/sounds, rendered from earshot by scripts/gen-sounds.sh),
 // loaded once on first use and played at Settings ▸ Notifications ▸ volume.
 // Where nothing plays sound, playing is a no-op.
 
